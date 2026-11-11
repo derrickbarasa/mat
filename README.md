@@ -27,7 +27,10 @@ Choose phone steering (buttons, wheel or tilt) in the garage or the pause menu.
 - **Kanjo:** checkpoints fine you for carrying more than 14 or speeding through. On some routes a kanjo patrol then chases you; stay ahead until it gives up.
 - **Rival Saccos:** rival matatus race you to stages and take the waiting passengers.
 - **Routes:** five routes from Odeon → Railways up to Machakos Airport → Thika, then endless routes from Town. Expect rain and night driving, with real Nairobi landmarks along the way.
-- **Garage:** repair, buy upgrades, repaint, and optionally join a Sacco for a perk.
+- **Road events:** roadworks close a lane, broken-down lorries block traffic, and VIP motorcades come through from behind. Get out of the middle lanes or you’ll be fined.
+- **Garage:** repair, buy upgrades, repaint, and optionally join a Sacco for a perk. A hired makanga (conductor) boards people faster and calls more riders over, but keeps a cut of every fare.
+- **Daily challenge:** everyone who plays on the same date gets the same route, the same starting traffic and the same loaner matatu. Your best score for the day is kept, so you can compare with friends.
+- **Achievements:** 14 to unlock, from “Full house” (14 passengers at once) to “Tour guide” (pass every landmark).
 - **Strikes:** running out of time or breaking down costs a strike and a tow fee. Three strikes ends the game. Your career is saved in the browser between visits.
 
 The first trip has a short built-in tutorial.

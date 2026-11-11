@@ -149,6 +149,17 @@ body.steer-tilt .pk[data-k=left],body.steer-tilt .pk[data-k=right]{display:none}
 .tiltpad{flex-direction:column;font-family:var(--display);font-size:13px;color:var(--pad-fg);text-align:center;line-height:1.1}
 .tiltpad small{font-family:var(--body);font-weight:600;font-size:11px;color:var(--muted);margin-top:3px}
 .seg{display:flex;gap:8px;flex-wrap:wrap}
+.link{background:none;border:0;padding:0;font:inherit;color:#ffb3ad;text-decoration:underline;cursor:pointer}
+.achrow{display:grid;grid-template-columns:1.6em 1fr;gap:8px;align-items:start;padding:.45em 0;border-top:1px solid rgba(255,255,255,.1);opacity:.6}
+.achrow:first-child{border-top:0}
+.achrow.got{opacity:1}
+.achrow b{font-family:var(--display);font-weight:400;font-size:.9em}
+.achrow .d{font-size:.85em;color:#d4cabb}
+.newach{background:rgba(255,210,63,.13);border-left:4px solid var(--yellow);padding:.45em .7em;border-radius:6px;font-size:.92em}
+#toast{position:absolute;left:50%;top:16%;transform:translate(-50%,-10px);z-index:3;pointer-events:none;opacity:0;transition:opacity .25s,transform .25s;
+  background:rgba(14,11,20,.92);color:#fff;border:2px solid var(--yellow);border-radius:14px;padding:.55em .9em;font-family:var(--display);font-size:clamp(12px,calc(var(--gw) * .036),17px);text-align:center;white-space:nowrap}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#toast small{display:block;font-family:var(--body);font-weight:600;font-size:.75em;color:#d9cfbf}
 #hint{font-size:12px;color:var(--muted);text-align:center;margin:0}
 body.touch #hint{display:none}
 kbd{font-family:var(--body);font-weight:800;font-size:11px;border:1px solid var(--muted);border-bottom-width:2px;border-radius:4px;padding:0 4px}
@@ -164,6 +175,7 @@ kbd{font-family:var(--body);font-weight:800;font-size:11px;border:1px solid var(
       <button class="cbtn" id="btnSound" type="button" aria-label="Sound on">🔊</button>
     </div>
     <div id="ov" class="ov" role="dialog" aria-live="polite"></div>
+    <div id="toast" role="status" aria-live="polite"></div>
   </div>
   <div id="pad" aria-label="Touch controls">
     <div class="wheel" id="wheel" aria-label="Steering wheel: drag left or right"><i></i></div>
@@ -281,10 +293,45 @@ const UPGRADES = [
   { id: 'sound', name: 'Sound system', max: 3, base: 1800, desc: 'Music on board. Adds hype.' },
   { id: 'graffiti', name: 'Graffiti', max: 3, base: 1500, desc: 'Zigzag, then flames, then stars and neon. Adds hype.' },
   { id: 'lights', name: 'Headlights', max: 3, base: 800, desc: 'Longer, brighter beams for night trips.' },
+  { id: 'makanga', name: 'Makanga', max: 3, base: 1200, fireable: true,
+    desc: 'A conductor who boards people fast and calls riders over, but keeps 10% → 15% → 20% of fares.' },
 ];
 const UP = { engine: { top: 40, acc: 25 }, brakes: { steer: 30, brake: 45 } };
 const SUSP_MULT = [1, 0.7, 0.45, 0.25];
 const SEATS = [14, 18, 22, 26];
+// Makanga (conductor) per level: boarding speed multiplier, share of each fare he keeps, extra people at each stage.
+const MAKANGA = [{ speed: 1, cut: 0, extra: 0 }, { speed: 1.7, cut: 0.1, extra: 1 },
+                 { speed: 2.4, cut: 0.15, extra: 1 }, { speed: 3.2, cut: 0.2, extra: 2 }];
+
+// Road events that turn up during a trip.
+const EVENTS = {
+  first: [1600, 2800],          // distance to the first event
+  gap: [2600, 4600],            // distance between events (÷ traffic)
+  weights: { works: 0.4, broken: 0.35, vip: 0.25 },
+  works: { len: [260, 440], damageBase: 6 },
+  vip: { warn: 3.5, behind: 520, speed: 380, blockTime: 1.2, fine: 1000, slowFrac: 0.7 },
+};
+
+// Daily challenge: everyone gets the same route, seed and loaner matatu on the same date.
+const DAILY = { routes: 5, lv: { engine: 2, brakes: 2, susp: 1, seats: 0, sound: 1, graffiti: 1, lights: 2, makanga: 1 } };
+
+// Achievements. `when` is just for the list screen; the checks live in the code that awards them.
+const ACHIEVEMENTS = [
+  { id: 'first', name: 'First fare', desc: 'Finish your first trip.' },
+  { id: 'fullhouse', name: 'Full house', desc: 'Have 14 passengers on board at once.' },
+  { id: 'clean', name: 'Clean run', desc: 'Finish a trip without a single fine.' },
+  { id: 'scratch', name: 'Not a scratch', desc: 'Finish a trip without losing any condition.' },
+  { id: 'photo', name: 'Photo finish', desc: 'Reach the stage with under 3 seconds left.' },
+  { id: 'escape', name: 'Catch me if you can', desc: 'Escape a kanjo chase.' },
+  { id: 'makeway', name: 'Make way', desc: 'Let a VIP motorcade pass without blocking it.' },
+  { id: 'saccos', name: 'Stage boss', desc: 'Carry more passengers than every rival Sacco put together.' },
+  { id: 'night', name: 'Night owl', desc: 'Finish a night trip.' },
+  { id: 'rain', name: 'Long rains', desc: 'Finish a trip in the rain.' },
+  { id: 'bigday', name: 'Big day', desc: 'Earn KSh 10,000 on one trip.' },
+  { id: 'nganya', name: 'Proper nganya', desc: 'Max out the graffiti and the sound system.' },
+  { id: 'tour', name: 'Tour guide', desc: 'Drive past every Nairobi landmark.' },
+  { id: 'daily', name: 'Daily grind', desc: 'Finish a daily challenge.' },
+];
 
 // Fictional Saccos. Each has a nemesis that races harder if you join.
 const SACCOS = [
@@ -315,6 +362,9 @@ const VEH = {
   boda:   { w: 10, h: 22, speed: [170, 250], accel: 170 },
   kanjo:  { w: 28, h: 52, speed: [130, 170], accel: 80 },
   patrol: { w: 28, h: 52, speed: [300, 300], accel: 190 },
+  vip:    { w: 28, h: 54, speed: [380, 380], accel: 200 },
+  vipbike:{ w: 10, h: 22, speed: [380, 380], accel: 220 },
+  works:  { w: LANE_W - 10, h: 300, speed: [0, 0], accel: 0 },
 };
 const CAR_COLOURS = ['#7d8590', '#a4a9ad', '#5d6b7a', '#8b6f5a', '#6f7d63', '#9a8c78', '#4d5560', '#b5b0a6', '#7a5d5d', '#3f4a5a'];
 const BODA_SHIRTS = ['#d6452f', '#2f8f5b', '#e0a426', '#3a5fcd', '#8c3fae', '#222'];
@@ -354,18 +404,24 @@ const fmtTime = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) 
    3. GAME STATE
    ===================================================================== */
 const G = { mode: 'title', paused: false, muted: false, best: 0, career: null, world: null, attract: null,
-            previewing: false, lastResult: null, newBest: false };
+            previewing: false, lastResult: null, newBest: false, daily: null,
+            ach: { got: {}, seen: [] }, newAch: [] };
 
 function newCareer() {
   return { name: 'Mzuka', body: '#ffd23f', stripe: '#ff3d8b', cash: TUNE.startCash, cond: 100,
-           lv: { engine: 0, brakes: 0, susp: 0, seats: 0, sound: 0, graffiti: 0, lights: 0 },
+           lv: { engine: 0, brakes: 0, susp: 0, seats: 0, sound: 0, graffiti: 0, lights: 0, makanga: 0 },
            tripNo: 0, strikes: 0, total: 0, sacco: null, tips: 0, tutorialDone: false };
 }
-const SHOWCASE = Object.assign(newCareer(), { lv: { engine: 1, brakes: 1, susp: 0, seats: 0, sound: 0, graffiti: 3, lights: 2 } });
+const SHOWCASE = Object.assign(newCareer(), { lv: { engine: 1, brakes: 1, susp: 0, seats: 0, sound: 0, graffiti: 3, lights: 2, makanga: 0 } });
 
 function loadPrefs() {
   try { G.best = Number(localStorage.getItem('matatuRush.best')) || 0;
         G.muted = localStorage.getItem('matatuRush.muted') === '1'; } catch (e) { /* storage blocked */ }
+  try {
+    const a = JSON.parse(localStorage.getItem('matatuRush.ach'));
+    if (a && typeof a.got === 'object') G.ach.got = a.got;
+    if (a && Array.isArray(a.seen)) G.ach.seen = a.seen.filter(k => typeof k === 'string');
+  } catch (e) { /* storage blocked or corrupt */ }
 }
 function savePref(k, v) { try { localStorage.setItem('matatuRush.' + k, String(v)); } catch (e) { /* storage blocked */ } }
 
@@ -397,7 +453,7 @@ function statsFor(c) {
   const l = c.lv, b = TUNE.base;
   return { top: b.top + UP.engine.top * l.engine, acc: b.acc + UP.engine.acc * l.engine,
            brake: b.brake + UP.brakes.brake * l.brakes, steer: b.steer + UP.brakes.steer * l.brakes,
-           susp: SUSP_MULT[l.susp], seats: SEATS[l.seats], lights: l.lights };
+           susp: SUSP_MULT[l.susp], seats: SEATS[l.seats], lights: l.lights, mk: MAKANGA[l.makanga || 0] };
 }
 const hypeOf = c => c.lv.sound + c.lv.graffiti;
 const fareFor = (route, c) => Math.round(route.fare * (1 + TUNE.hypeFare * hypeOf(c)) / 10) * 10;
@@ -412,6 +468,23 @@ function routeFor(n) {   // n = 0-based trip index
            traffic: Math.round((last.traffic + s.traffic * k) * 100) / 100, checks: last.checks + Math.ceil(k / 2),
            rain: k % 2 === 1, fare: last.fare + s.fare * k, night: true, chase: (n + 1) % 5 === 0 || k % 2 === 0,
            marks: e.marks };
+}
+
+// Daily challenge: the date picks the route and seeds the random numbers, so everyone gets the same start.
+function todayKey(d) {
+  d = d || new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function dailySeed(key) { let h = 2166136261; for (const ch of key) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function dailySetup(key) { const seed = dailySeed(key); return { key, seed, route: routeFor(seed % DAILY.routes) }; }
+function dailyCareer(base) {   // a loaner matatu in your own paint
+  const d = newCareer();
+  if (base) { d.name = base.name; d.body = base.body; d.stripe = base.stripe; }
+  d.lv = Object.assign({}, DAILY.lv); d.tutorialDone = true;
+  return d;
+}
+function loadDaily() {
+  try { const d = JSON.parse(localStorage.getItem('matatuRush.daily')); return d && d.key === todayKey() ? d : null; } catch (e) { return null; }
 }
 
 /* =====================================================================
@@ -473,6 +546,8 @@ const SFX = {
     [523, 659, 784].forEach(f => tone('triangle', f, t + 0.5, 0.7, 0.12));
   },
   fail() { const t = A.ctx.currentTime; tone('sawtooth', 300, t, 0.7, 0.1, null, 90); },
+  whoop() { const t = A.ctx.currentTime; tone('sine', 420, t, 0.32, 0.12, null, 1300); tone('sine', 420, t + 0.4, 0.32, 0.12, null, 1300); },
+  achieve() { const t = A.ctx.currentTime; [784, 988, 1175, 1568].forEach((f, i) => tone('triangle', f, t + i * 0.07, 0.25, 0.12)); },
   click() { tone('triangle', 880, A.ctx.currentTime, 0.05, 0.07); },
 };
 function sfx(name, arg) { if (A.ctx && A.ctx.state === 'running') SFX[name](arg); }
@@ -710,7 +785,9 @@ function newWorld(route, c, attract) {
     passengers: [], fares: 0, fines: [], board: { t: 0, fullT: 0 }, near: null,
     stats: { you: 0 }, chase: null, chases: 0, shake: 0, ended: false, outcome: null, id: 0, sayT: 0, sayN: 0,
     tutorial: !attract && route.idx === 0 && !c.tutorialDone, firstBoardT: null,
-    next: { veh: 150, behind: 2, pothole: rand(320, 520), puddle: rand(260, 420), stage: rand(450, 750) },
+    next: { veh: 150, behind: 2, pothole: rand(320, 520), puddle: rand(260, 420), stage: rand(450, 750),
+            event: rand(EVENTS.first[0], EVENTS.first[1]) },
+    vip: null, cut: 0, dmgTaken: 0, unlocks: [], seen: [],
   };
   for (const s of SACCOS) w.stats[s.id] = 0;
   if (!attract) {
@@ -742,7 +819,7 @@ function makePerson(running) {
   return { ox, oy, col: pick(PEOPLE_COLS), run: running ? rand(0.7, 1.2) : 0, runMax: 1.2, fromX: -14, fromY: oy + rand(-60, 60) };
 }
 function addStage(w, wy) {
-  const extra = Math.floor(w.hype * 0.7) + (w.career.sacco === 'kings' ? TUNE.sacco.kingsCrowd : 0);
+  const extra = Math.floor(w.hype * 0.7) + (w.career.sacco === 'kings' ? TUNE.sacco.kingsCrowd : 0) + w.st.mk.extra;
   const n = randInt(TUNE.crowd[0], TUNE.crowd[1]) + extra, people = [];
   for (let i = 0; i < n; i++) people.push(makePerson(false));
   w.stages.push({ wy, people, called: 0, claimed: 0 });
@@ -821,6 +898,60 @@ function spawnStuff(w, dt) {
     if (w.checks.some(c => Math.abs(c.wy - wy) < 260)) { w.next.stage += 280; continue; }
     addStage(w, wy);
     w.next.stage += rand(TUNE.stageGap[0], TUNE.stageGap[1]);
+  }
+  if (w.next.event < p.dist && p.dist < r.dist - 1300) {
+    spawnEvent(w);
+    w.next.event = p.dist + rand(EVENTS.gap[0], EVENTS.gap[1]) / Math.max(1, tr * 0.9);
+  }
+}
+function spawnEvent(w) {
+  const p = w.p, wy = p.dist + TUNE.spawnAhead + 140;
+  if (w.checks.some(c => Math.abs(c.wy - wy) < 550)) return;     // keep checkpoints readable
+  let r = rnd() * Object.values(EVENTS.weights).reduce((a, b) => a + b, 0), type = 'works';
+  for (const k in EVENTS.weights) { r -= EVENTS.weights[k]; if (r <= 0) { type = k; break; } }
+  if (type === 'vip' && (w.attract || w.vip || w.chase)) type = 'broken';
+  const clearSpot = o => { w.objs = w.objs.filter(q => !(Math.abs(q.x - o.x) < (q.w + o.w) / 2 + 6 && Math.abs(q.wy - o.wy) < (q.h + o.h) / 2 + 40)); w.objs.push(o); };
+  if (type === 'works') {          // a closed lane with barriers (never the stage lane)
+    const len = rand(EVENTS.works.len[0], EVENTS.works.len[1]), lane = randInt(1, 3);
+    const o = makeVehicle(w, 'works', LANE_X[lane], wy + len / 2, lane, false);
+    o.h = len; o.fixed = true; o.fined = true; o.cruise = o.v = 0;
+    clearSpot(o);
+  } else if (type === 'broken') {  // a lorry that's given up, hazards flashing
+    const lane = randInt(1, 3), o = makeVehicle(w, 'lorry', LANE_X[lane], wy, lane, false);
+    o.fixed = true; o.broken = true; o.cruise = o.v = 0;
+    clearSpot(o);
+  } else {                         // motorcade from behind: outriders front and back, two black SUVs
+    const E = EVENTS.vip, cars = [];
+    ['vipbike', 'vip', 'vip', 'vipbike'].forEach((k, i) => {
+      const o = makeVehicle(w, k, W / 2, p.dist - E.behind - i * 72, 1, false);
+      o.cruise = o.v = E.speed; o.convoy = true; o.fined = true; o.color = k === 'vip' ? '#111317' : '#f2f2ee';
+      w.objs.push(o); cars.push(o);
+    });
+    w.vip = { cars, t: 0, blockT: 0, fined: false, passed: false, whoopT: 0 };
+    say(w, 'VIP motorcade! Get to the side', '#7aa2ff', W / 2, null, true);
+  }
+}
+function updateVip(w, dt) {
+  const v = w.vip;
+  if (!v) return;
+  const E = EVENTS.vip, p = w.p;
+  v.t += dt;
+  v.cars = v.cars.filter(o => w.objs.includes(o));
+  const behind = v.cars.some(o => o.wy < p.dist);
+  v.whoopT -= dt;
+  if (behind && v.whoopT <= 0) { v.whoopT = 2.2; if (!w.attract) sfx('whoop'); }
+  const stuck = v.cars.some(o => o.wy < p.dist && p.dist - o.wy < (o.h + PLAYER_H) / 2 + 45 && Math.abs(o.x - p.x) < (o.w + PLAYER_W) / 2 + 4);
+  v.blockT = stuck ? v.blockT + dt : Math.max(0, v.blockT - dt);
+  if (v.blockT > E.blockTime && !v.fined) {
+    v.fined = true;
+    fine(w, 'Blocked the VIP motorcade', E.fine);
+    for (const o of v.cars) o.squeeze = true;
+  }
+  if (v.cars.length && v.cars.every(o => o.wy > p.dist + 60)) v.passed = true;
+  if (!v.cars.length || v.cars.every(o => o.wy > p.dist + 600) || v.t > 30) {
+    if (v.passed && !v.fined) { unlock(w, 'makeway'); say(w, 'Motorcade gone. Carry on', '#9be3a8', W / 2, null, true); }
+    for (const o of v.cars) o.convoy = false;
+    w.vip = null;
   }
 }
 
@@ -927,14 +1058,34 @@ function patrolBrain(w, o) {
   }
   return clamp(desired, 0, C.maxSpeed);
 }
+// Traffic in the middle two lanes pulls over to the sides and slows while a motorcade comes through.
+function giveWay(w, o, desired) {
+  const l = laneOf(o.tx);
+  if (o.type === 'boda') { if (o.tx > LANE_X[0] + 20 && o.tx < LANE_X[3] - 20) { o.tx = o.x < W / 2 ? LANE_X[0] : LANE_X[3]; o.flee = 1; } }
+  else if ((l === 1 || l === 2) && o.lcCd <= 0 && o.state !== 'stop') {
+    const t = l === 1 ? 0 : 3;
+    if (laneFreeFor(w, o, LANE_X[t], 20)) { o.tx = LANE_X[t]; o.lane = t; }
+    o.lcCd = 0.4;
+  }
+  return Math.min(desired, o.cruise * EVENTS.vip.slowFrac);
+}
+// Motorcade cars run down the centre line; once you've blocked them they squeeze past beside you.
+function convoyBrain(w, o) {
+  const p = w.p, dy = o.wy - p.dist;
+  if (o.squeeze && dy > -200 && dy < 80) o.tx = clamp(p.x < W / 2 ? p.x + 52 : p.x - 52, ROAD_L + 20, ROAD_R - 20);
+  else o.tx = W / 2;
+}
 function updateVehicles(w, dt) {
   const p = w.p;
+  const vipLead = w.vip && w.vip.cars.length ? Math.max(...w.vip.cars.map(o => o.wy)) : null;
   for (const o of w.objs) {
     o.hitCd = Math.max(0, o.hitCd - dt);
-    if (o.down) { o.v = 0; continue; }
+    if (o.down || o.fixed) { o.v = 0; continue; }
     o.lcCd -= dt;
     let desired = o.type === 'patrol' ? patrolBrain(w, o) : o.type === 'rival' ? rivalBrain(w, o, dt)
                 : o.type === 'boda' ? bodaBrain(w, o, dt) : o.cruise;
+    if (o.convoy) convoyBrain(w, o);
+    else if (vipLead != null && o.type !== 'patrol' && o.wy - vipLead > -40 && o.wy - vipLead < 700) desired = giveWay(w, o, desired);
     const a = findAhead(w, o);
     if (a) {
       const safe = (o.type === 'boda' ? 22 : o.type === 'patrol' ? 16 : 32) + (a.ref === 'player' && o.type !== 'patrol' ? 18 : 0);
@@ -943,7 +1094,7 @@ function updateVehicles(w, dt) {
         o.tx = (left - ROAD_L > ROAD_R - right) ? clamp(left, ROAD_L + 7, ROAD_R - 7) : clamp(right, ROAD_L + 7, ROAD_R - 7);
       }
       if (a.gap < safe + 70) desired = Math.min(desired, Math.max(0, a.v + (a.gap - safe) * 2.2));
-      if (o.type !== 'boda' && o.type !== 'patrol' && o.state !== 'stop' && a.gap < 120 && a.v < o.cruise - 20 && o.lcCd <= 0) tryLaneChange(w, o);
+      if (o.type !== 'boda' && o.type !== 'patrol' && !o.convoy && o.state !== 'stop' && a.gap < 120 && a.v < o.cruise - 20 && o.lcCd <= 0) tryLaneChange(w, o);
       if (o.type === 'patrol' && a.gap < 60 && a.ref !== 'player' && o.lcCd <= 0) {
         const l = laneOf(o.tx), alt = [l - 1, l + 1].filter(k => k >= 0 && k < LANES && laneFreeFor(w, o, LANE_X[k], 10));
         if (alt.length) { const k = pick(alt); o.tx = LANE_X[k]; o.lane = k; }
@@ -965,7 +1116,7 @@ function updateVehicles(w, dt) {
     const a = w.objs[i], b = w.objs[j];
     if (Math.abs(a.x - b.x) >= (a.w + b.w) / 2 || Math.abs(a.wy - b.wy) >= (a.h + b.h) / 2) continue;
     const [front, rear] = a.wy > b.wy ? [a, b] : [b, a];
-    if (rear.down) continue;
+    if (rear.down || rear.fixed) continue;
     rear.wy = front.wy - (front.h + rear.h) / 2 - 0.5;
     rear.v = Math.min(rear.v, front.v);
   }
@@ -986,7 +1137,8 @@ function say(w, txt, col, x, wy, big, anchored) {
   w.floats.push(f);
   if (w.floats.length > 24) w.floats.shift();
 }
-function damage(w, amt) { if (!w.attract) w.cond = Math.max(0, w.cond - amt); }
+function damage(w, amt) { if (!w.attract) { w.cond = Math.max(0, w.cond - amt); w.dmgTaken += amt; } }
+function unlock(w, id) { if (!w.attract && !w.unlocks.includes(id)) w.unlocks.push(id); }   // the UI saves and announces these
 function fine(w, label, amt) {
   if (w.attract) return;
   w.fines.push({ label, amt });
@@ -1024,7 +1176,7 @@ function collideVehicles(w) {
       if (dy > 0) {   // we rear-ended it
         rel = p.v - o.v;
         p.dist = o.wy - (PLAYER_H + o.h) / 2 + 1.5;
-        if (ready && rel > 12) { p.v = o.v; o.v += rel * 0.35; }
+        if (ready && rel > 12) { p.v = o.v; if (!o.fixed) o.v += rel * 0.35; }
         else { p.v = Math.min(p.v, o.v); rel = 0; }
       } else {        // it hit us from behind
         rel = o.v - p.v;
@@ -1034,7 +1186,8 @@ function collideVehicles(w) {
       }
     } else {          // side swipe
       const s = Math.sign(dx) || 1;
-      p.x -= s * (ox + 1) * 0.6; o.x += s * (ox + 1) * 0.4; o.tx = clamp(o.tx + s * 6, ROAD_L + o.w / 2, ROAD_R - o.w / 2);
+      p.x -= s * (ox + 1) * (o.fixed ? 1 : 0.6);
+      if (!o.fixed) { o.x += s * (ox + 1) * 0.4; o.tx = clamp(o.tx + s * 6, ROAD_L + o.w / 2, ROAD_R - o.w / 2); }
       p.vx = -s * 110;
       rel = ready ? TUNE.swipeBase + Math.abs(p.v - o.v) * 0.5 : 0;
     }
@@ -1136,10 +1289,12 @@ function boarding(w, dt) {
   if (w.firstBoardT == null) w.firstBoardT = w.t;
   n.s.people.splice(n.s.people.indexOf(q), 1);
   w.passengers.push({ drop: p.dist + rand(TUNE.dropRange[0], TUNE.dropRange[1]) });
-  w.fares += w.fare; w.stats.you++;
-  say(w, '+' + ksh(w.fare), '#ffd23f');
+  const cut = Math.round(w.fare * w.st.mk.cut / 10) * 10;   // the makanga's share
+  w.fares += w.fare; w.cut += cut; w.stats.you++;
+  if (w.passengers.length >= TUNE.legalSeats) unlock(w, 'fullhouse');
+  say(w, '+' + ksh(w.fare - cut), '#ffd23f');
   if (!w.attract) sfx('ding');
-  B.t = TUNE.boardTime / (1 + TUNE.hypeBoard * w.hype);
+  B.t = TUNE.boardTime / (1 + TUNE.hypeBoard * w.hype) / w.st.mk.speed;
 }
 function dropOffs(w) {
   const d = w.p.dist, before = w.passengers.length;
@@ -1182,6 +1337,7 @@ function updateChase(w, dt) {
     endChase(w);
   } else if (c.t <= 0 || c.gap > TUNE.chase.loseGap) {
     say(w, 'You lost the kanjo!', '#7dff9b', W / 2, null, true);
+    unlock(w, 'escape');
     endChase(w);
   }
 }
@@ -1199,7 +1355,7 @@ function updateFx(w, dt) {
 function cleanup(w) {
   const p = w.p, lo = p.dist - TUNE.despawnBehind, hi = p.dist + TUNE.despawnAhead;
   const keep = w.chase && w.chase.car;
-  w.objs = w.objs.filter(o => o === keep || (o.wy > lo && o.wy < hi));
+  w.objs = w.objs.filter(o => o === keep || (w.vip && o.convoy) || (o.wy + o.h / 2 > lo && o.wy - o.h / 2 < hi));
   w.hazards = w.hazards.filter(h => h.wy > lo);
   w.stages = w.stages.filter(s => s.wy > lo);
 }
@@ -1240,6 +1396,8 @@ function update(w, dt, inp) {
   boarding(w, dt);
   dropOffs(w);
   updateChase(w, dt);
+  updateVip(w, dt);
+  for (const m of w.marks) if (m.key !== 'generic' && !w.seen.includes(m.key) && m.wy < w.p.dist + 450) w.seen.push(m.key);
   updateFx(w, dt);
   cleanup(w);
 
@@ -1258,10 +1416,20 @@ function settleTrip(c, w) {
   if (w.outcome === 'win') {
     const secs = Math.max(0, Math.floor(w.timeLeft)), bonus = secs * TUNE.timeBonus;
     lines.push({ label: `Fares (${w.stats.you} passengers)`, amt: w.fares });
+    if (w.cut) lines.push({ label: `Makanga’s cut (${Math.round(w.st.mk.cut * 100)}%)`, amt: -w.cut });
     lines.push({ label: `Time bonus (${secs}s left)`, amt: bonus });
     for (const f of w.fines) lines.push({ label: f.label, amt: -f.amt });
-    net = w.fares + bonus - finesTotal;
+    net = w.fares - w.cut + bonus - finesTotal;
     c.tripNo++; c.tutorialDone = true;
+    const rivals = SACCOS.reduce((a, s) => a + w.stats[s.id], 0);
+    unlock(w, 'first');
+    if (!w.fines.length) unlock(w, 'clean');
+    if (w.dmgTaken === 0) unlock(w, 'scratch');
+    if (w.timeLeft < 3) unlock(w, 'photo');
+    if (w.stats.you > rivals && rivals > 0) unlock(w, 'saccos');
+    if (w.route.night) unlock(w, 'night');
+    if (w.route.rain) unlock(w, 'rain');
+    if (net >= 10000) unlock(w, 'bigday');
   } else {
     lines.push({ label: `Fares refunded (${ksh(w.fares)})`, amt: 0 });
     for (const f of w.fines) lines.push({ label: f.label, amt: -f.amt });
@@ -1338,11 +1506,14 @@ function botInput(w) {
       let score = Math.min(s.gap, 450) + Math.min(120, (s.v - p.v) * 0.6) - s.haz * 70;
       if (l === curLane) score += 30;
       if (l === 0) score -= ck ? 400 : 15;
+      if ((l === 1 || l === 2) && w.vip && w.vip.cars.some(o => o.wy < p.dist + 40)) score -= 600;   // make way
       if (score > bestScore) { bestScore = score; best = l; }
     }
     targetX = LANE_X[best];
   }
-  // dodge potholes inside the lane
+  // dodge potholes inside the lane, but never by edging into roadworks or a broken-down lorry
+  const walled = x => x < ROAD_L + 17 || x > ROAD_R - 17 || w.objs.some(o => o.fixed && o.wy + o.h / 2 > p.dist - PLAYER_H / 2 &&
+    o.wy - o.h / 2 - p.dist < 320 && Math.abs(o.x - x) < (o.w + PLAYER_W) / 2 + 3);
   for (const h of w.hazards) {
     if (h.hit || h.down) continue;
     const dy = h.wy - p.dist;
@@ -1350,9 +1521,8 @@ function botInput(w) {
     const clear = PLAYER_W / 2 + h.rx * 0.7 + 4;
     if (Math.abs(h.x - targetX) < clear) {
       const side = h.x > targetX ? -1 : 1;
-      let tx = h.x + side * clear;
-      if (tx < ROAD_L + 17 || tx > ROAD_R - 17) tx = h.x - side * clear;
-      targetX = clamp(tx, ROAD_L + 17, ROAD_R - 17);
+      const tx = [h.x + side * clear, h.x - side * clear].find(x => !walled(x));
+      if (tx != null) targetX = tx;
       break;
     }
   }
@@ -1909,7 +2079,70 @@ function drawVehicles(w) {
     else if (o.type === 'boda') drawBoda(c, o, o.x, y, rain, w.t);
     else if (o.type === 'kanjo' || o.type === 'patrol') drawKanjo(c, o, o.x, y, w.t);
     else if (o.type === 'rival') drawMatatu(c, o.x, y, o.color, o.stripe, o.glv, { tilt: o.rot, brake: o.brake, glow: false });
+    else if (o.type === 'works') drawWorks(c, o, o.x, y, w.t);
+    else if (o.type === 'vip') drawVip(c, o, o.x, y);
+    else if (o.type === 'vipbike') { drawBoda(c, o, o.x, y, false, w.t); drawBeacon(c, o, o.x, y - 4, w.t, 3); }
+    if (o.broken) drawHazards4(c, o, o.x, y, w.t);
   }
+}
+const flashOn = (t, o, rate) => Math.floor(t * (rate || 3) + o.id) % 2 === 0;
+// A lane closed for roadworks: dug-up road behind red-and-white barriers, with a sign facing oncoming traffic.
+function drawWorks(c, o, x, y, t) {
+  const top = y - o.h / 2, bw = o.w, left = x - bw / 2;
+  c.fillStyle = '#5b4a3a'; c.fillRect(left, top, bw, o.h);
+  c.fillStyle = 'rgba(0,0,0,.18)';
+  for (let k = 0; k < o.h; k += 46) c.fillRect(left + 8 + hash(o.id * 9 + k) * 20, top + k + 8, 18, 20);
+  for (let k = 0; k < o.h; k += 12) {
+    c.fillStyle = (Math.floor(k / 12) % 2) ? '#f4f4f0' : '#d62828';
+    c.fillRect(left, top + k, 4, Math.min(12, o.h - k)); c.fillRect(left + bw - 4, top + k, 4, Math.min(12, o.h - k));
+  }
+  const by = y + o.h / 2;   // the end facing you
+  for (let k = 0; k < bw; k += 10) { c.fillStyle = (k / 10) % 2 ? '#f4f4f0' : '#d62828'; c.fillRect(left + k, by - 6, Math.min(10, bw - k), 6); }
+  const on = flashOn(t, o, 2.5);
+  c.fillStyle = on ? '#ffb300' : '#7a5600';
+  c.beginPath(); c.arc(left + 3, by - 3, 3, 0, Math.PI * 2); c.arc(left + bw - 3, by - 3, 3, 0, Math.PI * 2); c.fill();
+  c.fillStyle = '#ffb300'; rr(c, x - 25, by + 8, 50, 13, 3); c.fill();
+  c.fillStyle = '#1b1600'; c.font = `6.5px ${DISPLAY}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('ROADWORKS', x, by + 14.8);
+  c.fillStyle = '#ff8a1f';
+  for (let k = 0; k < 3; k++) { c.beginPath(); c.arc(x - 30 + k * 30, by + 30, 3.5, 0, Math.PI * 2); c.fill(); }
+}
+// Broken-down vehicle: amber hazards flashing and a red warning triangle on the road behind it.
+function drawHazards4(c, o, x, y, t) {
+  if (flashOn(t, o, 2.5)) {
+    c.fillStyle = '#ffb300';
+    for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) c.fillRect(x + dx * (o.w / 2 - 2) - 2.5, y + dy * (o.h / 2 - 2) - 2, 5, 4);
+  }
+  const ty = y + o.h / 2 + 28;
+  c.strokeStyle = '#e02020'; c.lineWidth = 2.5; c.fillStyle = 'rgba(255,255,255,.85)';
+  c.beginPath(); c.moveTo(x, ty - 7); c.lineTo(x - 7, ty + 5); c.lineTo(x + 7, ty + 5); c.closePath(); c.fill(); c.stroke();
+}
+function drawBeacon(c, o, x, y, t, r) {
+  const on = flashOn(t, o, 6);
+  c.fillStyle = on ? '#2f6bff' : '#ff2a2a'; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+}
+// Motorcade SUV: black, tinted glass, small flags on the front wings.
+function drawVip(c, o, x, y) {
+  const w = o.w, h = o.h;
+  c.save(); c.translate(x, y); c.rotate(o.rot);
+  c.fillStyle = 'rgba(0,0,0,.35)'; rr(c, -w / 2 + 2, -h / 2 + 3, w, h, 6); c.fill();
+  c.fillStyle = o.color; rr(c, -w / 2, -h / 2, w, h, 6); c.fill();
+  c.fillStyle = 'rgba(255,255,255,.12)'; rr(c, -w / 2 + 4, -h / 2 + 18, w - 8, h - 28, 3); c.fill();
+  c.fillStyle = '#2b3038';
+  c.beginPath(); c.moveTo(-w / 2 + 3, -h / 2 + 16); c.lineTo(w / 2 - 3, -h / 2 + 16); c.lineTo(w / 2 - 5, -h / 2 + 8); c.lineTo(-w / 2 + 5, -h / 2 + 8); c.closePath(); c.fill();
+  c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 1; c.beginPath(); c.moveTo(-6, -h / 2 + 14); c.lineTo(-2, -h / 2 + 10); c.stroke();
+  c.fillStyle = '#2b3038'; rr(c, -w / 2 + 4, h / 2 - 10, w - 8, 5, 2); c.fill();
+  for (const sx of [-1, 1]) {           // flags: black, red, green with white edges
+    const fx = sx * (w / 2 - 3) - (sx > 0 ? 7 : 0), fy = -h / 2 - 2;
+    c.fillStyle = '#ddd'; c.fillRect(sx * (w / 2 - 3), fy, 1, 8);
+    c.fillStyle = '#111'; c.fillRect(fx + (sx > 0 ? 0 : 1), fy, 6, 1.6);
+    c.fillStyle = '#fff'; c.fillRect(fx + (sx > 0 ? 0 : 1), fy + 1.6, 6, 0.6);
+    c.fillStyle = '#c8102e'; c.fillRect(fx + (sx > 0 ? 0 : 1), fy + 2.2, 6, 1.6);
+    c.fillStyle = '#fff'; c.fillRect(fx + (sx > 0 ? 0 : 1), fy + 3.8, 6, 0.6);
+    c.fillStyle = '#006b3f'; c.fillRect(fx + (sx > 0 ? 0 : 1), fy + 4.4, 6, 1.6);
+  }
+  c.fillStyle = '#fffbe0'; c.fillRect(-w / 2 + 2, -h / 2, 6, 2.5); c.fillRect(w / 2 - 8, -h / 2, 6, 2.5);
+  c.fillStyle = o.brake ? '#ff3030' : '#8a1a1a'; c.fillRect(-w / 2 + 2, h / 2 - 2.5, 5, 2.5); c.fillRect(w / 2 - 7, h / 2 - 2.5, 5, 2.5);
+  c.restore();
 }
 function drawPlayer(w) {
   const c = ctx, p = w.p, k = w.career;
@@ -1922,6 +2155,11 @@ function drawPlayer(w) {
     c.restore();
   }
   drawMatatu(c, p.x, PLAYER_Y, k.body, k.stripe, k.lv.graffiti, { tilt: p.tilt, brake: p.brake, name: k.name, night: w.route.night });
+  if (k.lv.makanga && p.v < 140) {   // the makanga hangs out of the door looking for passengers
+    const lean = Math.sin(w.t * 5) * 1.2;
+    c.fillStyle = '#3b2618'; c.fillRect(p.x - 18 + lean, PLAYER_Y - 2, 4, 2);
+    drawPerson(c, p.x - 20 + lean, PLAYER_Y + 2, '#f6ae2d');
+  }
 }
 function drawParticles(w) {
   const c = ctx;
@@ -2001,6 +2239,7 @@ function drawNight(w) {
   for (const m of w.marks) pool(L, 336, sy(w, m.wy), 55, 0.35);
   for (const o of w.objs) {
     if (o.down) continue;
+    if (o.fixed) { const yb = sy(w, o.wy) + o.h / 2; if (yb > -80 && yb - o.h < H + 80) pool(L, o.x, yb, 55, 0.5); continue; }
     const y = sy(w, o.wy) - o.h / 2;
     if (y < -150 || y > H + 60) continue;
     cone(L, o.x, y, o.type === 'boda' ? 60 : N.vehBeam, o.type === 'boda' ? 14 : 30, 0.6, -1);
@@ -2020,7 +2259,12 @@ function drawNight(w) {
   for (const o of w.objs) {
     if (o.down) continue;
     const y = sy(w, o.wy);
-    if (y < -60 || y > H + 60) continue;
+    if (y + o.h / 2 < -60 || y - o.h / 2 > H + 60) continue;
+    if (o.fixed) {   // amber hazard lamps
+      if (flashOn(w.t, o, 2.5)) { glow(c, o.x - o.w / 2 + 3, y + o.h / 2, 14, 'rgba(255,170,0,.85)'); glow(c, o.x + o.w / 2 - 3, y + o.h / 2, 14, 'rgba(255,170,0,.85)'); }
+      continue;
+    }
+    if (o.type === 'vipbike') glow(c, o.x, y - 4, 18, flashOn(w.t, o, 6) ? 'rgba(50,110,255,.85)' : 'rgba(255,40,40,.85)');
     glow(c, o.x - o.w / 2 + 4, y + o.h / 2, o.brake ? 10 : 6, 'rgba(255,40,40,.7)');
     glow(c, o.x + o.w / 2 - 4, y + o.h / 2, o.brake ? 10 : 6, 'rgba(255,40,40,.7)');
     glow(c, o.x, y - o.h / 2, 10, 'rgba(255,245,200,.5)');
@@ -2041,7 +2285,7 @@ function drawHUD(w) {
   c.fillStyle = 'rgba(255,255,255,.06)'; c.fillRect(0, 59, W, 1);
   c.textBaseline = 'alphabetic';
   // earnings this trip
-  const earn = w.fares - w.fines.reduce((a, f) => a + f.amt, 0);
+  const earn = w.fares - w.cut - w.fines.reduce((a, f) => a + f.amt, 0);
   c.font = `800 8px ${BODY}`; c.fillStyle = '#b9afa2'; c.textAlign = 'left'; c.fillText('THIS TRIP', 10, 13);
   c.font = `15px ${DISPLAY}`; c.fillStyle = earn < 0 ? '#ff6b5e' : '#ffd23f'; c.fillText(ksh(earn), 10, 30);
   // timer
@@ -2070,6 +2314,16 @@ function drawHUD(w) {
   c.fillText(`${Math.round(p.v * KMH_PER_UNIT)}`, W - 36, 51);
   c.font = `800 8px ${BODY}`; c.fillStyle = '#b9afa2'; c.fillText('KM/H', W - 10, 51);
   if (w.chase) drawChaseBanner(w);
+  else if (w.vip && w.vip.cars.some(o => o.wy < w.p.dist + 40)) drawVipBanner(w);
+}
+function drawVipBanner(w) {
+  const c = ctx, on = Math.floor(w.t * 5) % 2 === 0, inMiddle = w.p.x > LANE_X[0] + 25 && w.p.x < LANE_X[3] - 25;
+  c.fillStyle = 'rgba(14,11,20,.85)'; rr(c, 8, 66, W - 16, 36, 9); c.fill();
+  c.strokeStyle = on ? '#2f6bff' : '#f4f4f0'; c.lineWidth = 2.5; rr(c, 8, 66, W - 16, 36, 9); c.stroke();
+  c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.font = `13px ${DISPLAY}`; c.fillStyle = '#7aa2ff'; c.fillText('VIP MOTORCADE', 18, 83);
+  c.font = `800 8.5px ${BODY}`; c.fillStyle = inMiddle ? '#ffb3ad' : '#9be3a8';
+  c.fillText(inMiddle ? 'Get out of the middle lanes!' : 'Good, you’re clear. Let them pass.', 18, 96);
 }
 function drawChaseBanner(w) {
   const c = ctx, ch = w.chase, on = Math.floor(w.t * 5) % 2 === 0;
@@ -2170,6 +2424,36 @@ let ov = null, corner = null;
 const pips = (lv, max) => '●'.repeat(lv) + '○'.repeat(max - lv);
 const strikeDots = n => '●'.repeat(n) + '○'.repeat(TUNE.strikes - n);
 
+/* ---------- achievements ---------- */
+const LANDMARK_KEYS = Object.keys(LANDMARKS).filter(k => k !== 'generic');
+const achCount = () => ACHIEVEMENTS.filter(a => G.ach.got[a.id]).length;
+const achList = ids => ids.length ? `<p class="newach">🏆 Unlocked: ${ids.map(id => ACHIEVEMENTS.find(a => a.id === id).name).join(', ')}</p>` : '';
+let toastTimer = 0;
+function toast(title, sub) {
+  const t = document.getElementById('toast');
+  t.innerHTML = `${esc(title)}${sub ? `<small>${esc(sub)}</small>` : ''}`;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+// Save any new achievements, pop up the first one, and remember them for the result screen.
+function award(ids) {
+  const fresh = ids.filter(id => !G.ach.got[id] && ACHIEVEMENTS.some(a => a.id === id));
+  if (!fresh.length) return;
+  for (const id of fresh) { G.ach.got[id] = Date.now(); G.newAch.push(id); }
+  savePref('ach', JSON.stringify(G.ach));
+  const a = ACHIEVEMENTS.find(a => a.id === fresh[0]);
+  toast(`🏆 ${a.name}${fresh.length > 1 ? ` +${fresh.length - 1}` : ''}`, a.desc);
+  sfx('achieve');
+}
+function noteSeen(keys) {
+  let added = false;
+  for (const k of keys) if (!G.ach.seen.includes(k)) { G.ach.seen.push(k); added = true; }
+  if (added) savePref('ach', JSON.stringify(G.ach));
+  if (LANDMARK_KEYS.every(k => G.ach.seen.includes(k))) award(['tour']);
+}
+function checkGarageAch(c) { if (c.lv.graffiti >= 3 && c.lv.sound >= 3) award(['nganya']); }
+
 // Steering choice, only offered on touch devices.
 function steerPicker() {
   if (!document.body.classList.contains('touch')) return '';
@@ -2197,7 +2481,48 @@ const SCREENS = {
         return `<div class="row"><button class="btn big" data-act="continue">Continue</button><button class="btn ghost" data-act="start">New game</button></div>
           <p class="muted">Saved: ${esc(s.name)}, trip ${s.tripNo + 1}, wallet ${ksh(s.cash)}, strikes ${strikeDots(s.strikes)}. A new game replaces it.</p>`;
       })()}
+      <div class="row"><button class="btn ghost" data-act="daily">Daily challenge</button><button class="btn ghost" data-act="ach">🏆 ${achCount()}/${ACHIEVEMENTS.length}</button></div>
     </div>`;
+  },
+  daily() {
+    const d = dailySetup(todayKey()), r = d.route, mine = loadDaily();
+    return `<div class="card">
+      <div class="kicker">Daily challenge · ${d.key}</div>
+      <h2>${esc(r.from)} → ${esc(r.to)}</h2>
+      <p>Everyone who plays today gets this route, the same starting traffic and the same loaner matatu. Compare scores with your friends.</p>
+      <dl class="facts">
+        <div><dt>Time limit</dt><dd>${fmtTime(r.time)}</dd></div>
+        <div><dt>Fare</dt><dd>${ksh(fareFor(r, dailyCareer(G.career)))}</dd></div>
+        <div><dt>Kanjo checkpoints</dt><dd>${r.checks}</dd></div>
+        <div><dt>Weather</dt><dd>${r.rain ? 'Rain' : 'Dry'} · ${r.night ? 'Night' : 'Day'}</dd></div>
+      </dl>
+      <p class="muted">Loaner matatu: engine and brakes level 2, a makanga, and a little graffiti and music. Score = fares + time bonus − fines, or nothing if you don’t make it.</p>
+      <p class="best">Your best today: ${mine ? ksh(mine.best) + ` (${mine.tries} ${mine.tries === 1 ? 'try' : 'tries'})` : 'not played yet'}</p>
+      <div class="row"><button class="btn big" data-act="daily-go">Drive!</button><button class="btn ghost" data-act="title">Back</button></div>
+    </div>`;
+  },
+  dailyResult() {
+    const res = G.lastResult, d = G.daily, win = res.outcome === 'win', mine = loadDaily();
+    const rows = res.lines.map(l => `<tr><td>${esc(l.label)}</td><td class="${l.amt < 0 ? 'neg' : ''}">${l.amt ? ksh(l.amt) : '—'}</td></tr>`).join('');
+    return `<div class="card">
+      <div class="kicker">Daily challenge · ${d.key}</div>
+      <h2>${win ? `${esc(res.route.to)} stage!` : res.outcome === 'time' ? 'Time’s up' : 'Broken down'}</h2>
+      ${win ? `<table class="ledger">${rows}<tr class="total"><td>Score</td><td>${ksh(d.score)}</td></tr></table>`
+            : '<p>No score this time. Have another go.</p>'}
+      <p class="best">Your best today: ${ksh(mine ? mine.best : 0)}${d.newBest ? ' · new best!' : ''}</p>
+      ${achList(G.newAch)}
+      <div class="row"><button class="btn big" data-act="daily-go">Try again</button>${mine && mine.best > 0 ? '<button class="btn ghost" data-act="share">Share</button>' : ''}<button class="btn ghost" data-act="title">Title</button></div>
+    </div>`;
+  },
+  ach() {
+    const rows = ACHIEVEMENTS.map(a => {
+      const got = !!G.ach.got[a.id];
+      const extra = a.id === 'tour' && !got ? ` (${G.ach.seen.length}/${LANDMARK_KEYS.length})` : '';
+      return `<div class="achrow ${got ? 'got' : ''}"><span aria-hidden="true">${got ? '🏆' : '🔒'}</span><div><b>${a.name}</b><div class="d">${a.desc}${extra}</div></div></div>`;
+    }).join('');
+    return `<div class="card"><div class="kicker">${achCount()} of ${ACHIEVEMENTS.length} unlocked</div><h2>Achievements</h2>
+      <div class="panel">${rows}</div>
+      <div class="row"><button class="btn big" data-act="${G.achBack || 'title'}">Back</button></div></div>`;
   },
   garage() {
     const c = G.career, first = c.tripNo === 0 && c.strikes === 0 && c.total === 0;
@@ -2230,7 +2555,7 @@ const SCREENS = {
       for (const u of UPGRADES) {
         const lv = c.lv[u.id], maxed = lv >= u.max, cost = upCost(u, lv);
         html += `<div class="upg"><div><b>${u.name}</b><span class="pips" aria-label="level ${lv} of ${u.max}">${pips(lv, u.max)}</span></div>
-          <div class="d">${u.desc}</div>
+          <div class="d">${u.desc}${u.fireable && lv ? ' <button class="link" data-act="fire" data-id="' + u.id + '">Let him go</button>' : ''}</div>
           <button class="btn small" data-act="buy" data-id="${u.id}" ${maxed || c.cash < cost ? 'disabled' : ''}>${maxed ? 'Maxed' : ksh(cost)}</button></div>`;
       }
       html += `</div><p class="muted">Hype ${hypeOf(c)} · fares ×${(1 + TUNE.hypeFare * hypeOf(c)).toFixed(2)}, faster boarding, bigger crowds.</p>
@@ -2290,6 +2615,7 @@ const SCREENS = {
       ${win ? '' : `<p class="muted">The tow-yard mechanic patched you up to ${Math.floor(c.cond)}%. You’ll run this route again.</p>`}
       <h3>Passengers taken this trip</h3><div class="board">${board}</div>
       <p>Wallet ${ksh(c.cash)} · Strikes <span class="strikes">${strikeDots(c.strikes)}</span></p>
+      ${achList(G.newAch)}
       <div class="row"><button class="btn big" data-act="${res.over ? 'over' : 'to-garage'}">${res.over ? 'See final score' : 'To the garage'}</button>${win ? '<button class="btn ghost" data-act="share">Share</button>' : ''}</div>
     </div>`;
   },
@@ -2299,7 +2625,7 @@ const SCREENS = {
       <p>The Sacco has taken back the keys to ${esc(c.name)}.</p>
       <p class="best">Score: ${ksh(c.total)}${G.newBest ? ' · new best!' : ''}</p>
       <p>Trips completed: ${c.tripNo} · Best score: ${ksh(G.best)}</p>
-      <div class="row"><button class="btn big" data-act="start">Drive again</button><button class="btn ghost" data-act="share">Share score</button><button class="btn ghost" data-act="title">Title</button></div></div>`;
+      <div class="row"><button class="btn big" data-act="start">Drive again</button><button class="btn ghost" data-act="share">Share score</button><button class="btn ghost" data-act="ach">🏆 ${achCount()}/${ACHIEVEMENTS.length}</button><button class="btn ghost" data-act="title">Title</button></div></div>`;
   },
 };
 
@@ -2339,15 +2665,44 @@ function hideOverlay() { ov.hidden = true; ov.innerHTML = ''; }
 
 function startTrip() {
   const c = G.career;
+  G.daily = null; G.newAch = [];
   G.world = newWorld(routeFor(c.tripNo), c, false);
+  beginDriving();
+}
+function startDaily() {
+  const d = dailySetup(todayKey());
+  G.daily = { key: d.key, route: d.route, score: 0, newBest: false };
+  G.newAch = [];
+  seedRng(d.seed);   // same seed → same opening traffic for everyone today
+  G.world = newWorld(d.route, dailyCareer(G.career), false);
+  beginDriving();
+}
+function beginDriving() {
   G.paused = false; G.mode = 'drive';
   releaseAll(); hideOverlay(); corner.hidden = false;
   document.getElementById('btnPause').focus({ preventScroll: true });
   document.getElementById('btnPause').blur();
 }
 function finishTrip() {
+  const w = G.world;
+  if (G.daily) {   // settle against the loaner, never your career
+    const res = settleTrip(w.career, w), d = G.daily;
+    G.lastResult = res;
+    d.score = res.outcome === 'win' ? Math.max(0, res.net) : 0;
+    const prev = loadDaily() || { key: d.key, best: 0, tries: 0 };
+    prev.tries++;
+    if (d.score > prev.best) { prev.best = d.score; d.newBest = d.score > 0; }
+    savePref('daily', JSON.stringify(prev));
+    if (res.outcome === 'win') unlock(w, 'daily');
+    award(w.unlocks); noteSeen(w.seen);
+    seedRng((Date.now() >>> 0) || 1);
+    sfx(res.outcome === 'win' ? 'fanfare' : 'fail');
+    showScreen('dailyResult');
+    return;
+  }
   const c = G.career;
-  G.lastResult = settleTrip(c, G.world);
+  G.lastResult = settleTrip(c, w);
+  award(w.unlocks); noteSeen(w.seen);
   if (G.lastResult.over) clearCareer(); else saveCareer();
   G.newBest = false;
   if (c.total > G.best) { G.best = c.total; G.newBest = true; savePref('best', G.best); }
@@ -2364,7 +2719,10 @@ function togglePause() {
 // Share via the phone's share sheet, or copy the brag to the clipboard on desktop.
 async function shareScore(btn) {
   const c = G.career, res = G.lastResult;
-  const text = G.mode === 'over'
+  const daily = loadDaily();
+  const text = G.mode === 'dailyResult' && daily
+    ? `Matatu Rush daily challenge ${daily.key}: ${ksh(daily.best)} on ${res.route.from} → ${res.route.to}. Can you beat it?`
+    : G.mode === 'over'
     ? `I earned ${ksh(c.total)} over ${c.tripNo} trips driving my nganya “${c.name}” in Matatu Rush.`
     : `My nganya “${c.name}” just made it to ${res.route.to} stage in Matatu Rush with ${res.board[0].n} passengers and ${ksh(res.net)} in the bag.`;
   const label = btn.textContent;
@@ -2401,8 +2759,14 @@ function onAction(e) {
     case 'buy': {
       const u = UPGRADES.find(u => u.id === b.dataset.id), cost = upCost(u, c.lv[u.id]);
       if (c.lv[u.id] < u.max && c.cash >= cost) { c.cash -= cost; c.lv[u.id]++; sfx('ding'); }
-      refreshGarage(`[data-act="buy"][data-id="${u.id}"]`); break;
+      refreshGarage(`[data-act="buy"][data-id="${u.id}"]`);
+      checkGarageAch(c);
+      break;
     }
+    case 'fire': c.lv[b.dataset.id] = 0; refreshGarage(`[data-act="buy"][data-id="${b.dataset.id}"]`); break;
+    case 'daily': showScreen('daily'); break;
+    case 'daily-go': startDaily(); break;
+    case 'ach': G.achBack = G.mode === 'over' ? 'over' : 'title'; showScreen('ach'); break;
     case 'join': if (c.cash >= TUNE.sacco.joinFee) { c.cash -= TUNE.sacco.joinFee; c.sacco = b.dataset.id; } refreshGarage(`[data-id="${b.dataset.id}"]`); break;
     case 'leave': c.sacco = null; refreshGarage(`[data-id="${b.dataset.id}"]`); break;
     case 'preview': G.previewing = !G.previewing; refreshGarage('[data-act="preview"]'); break;
@@ -2410,7 +2774,7 @@ function onAction(e) {
     case 'garage': showScreen('garage'); break;
     case 'go': startTrip(); break;
     case 'resume': togglePause(); break;
-    case 'quit': G.paused = false; G.world = null; showScreen('title'); break;
+    case 'quit': G.paused = false; G.world = null; G.daily = null; showScreen('title'); break;
     case 'to-garage': showScreen('garage'); break;
     case 'over': showScreen('over'); break;
     case 'share': shareScore(b); break;
@@ -2456,7 +2820,7 @@ function syncAudio() {
   if (!A.ctx) return;
   const c = G.career;
   let lvl = 0;
-  if (G.mode === 'drive' && !G.paused && c) lvl = c.lv.sound;
+  if (G.mode === 'drive' && !G.paused && G.world) lvl = G.world.career.lv.sound;   // the loaner's system on daily runs
   else if (G.mode === 'garage' && G.previewing && c) lvl = Math.max(1, c.lv.sound);
   if (lvl > 0) setMusic(lvl); else stopMusic();
   sirenOn(G.mode === 'drive' && !G.paused && !!(G.world && G.world.chase));
@@ -2470,7 +2834,7 @@ function syncAudio() {
 function frame(ts) {
   const dt = Math.min(0.1, (ts - last) / 1000 || 0);
   last = ts;
-  const driving = G.mode === 'drive' || G.mode === 'result' || G.mode === 'over';
+  const driving = G.mode === 'drive' || G.mode === 'result' || G.mode === 'over' || G.mode === 'dailyResult';
   const w = driving && G.world ? G.world : G.attract;
   if (w === G.attract || (G.mode === 'drive' && !G.paused)) {
     const STEP = 1 / 60;
@@ -2478,6 +2842,10 @@ function frame(ts) {
     let n = 0;
     while (acc >= STEP && n < 6) { update(w, STEP, w === G.attract ? botInput(w) : readInput()); acc -= STEP; n++; }
     if (n >= 6) acc = 0;
+  }
+  if (G.mode === 'drive' && G.world && G.world.unlocks.length > (G.world.awarded || 0)) {   // achievements earned mid-trip
+    award(G.world.unlocks.slice(G.world.awarded || 0));
+    G.world.awarded = G.world.unlocks.length;
   }
   if (G.mode === 'drive' && !G.paused && G.world && G.world.ended) finishTrip();
   syncAudio();
