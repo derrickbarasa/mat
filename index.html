@@ -255,21 +255,21 @@ const ROUTES = [
   { from: 'Odeon', to: 'Railways', dist: 9000, time: 76, traffic: 0.8, checks: 1, rain: false, fare: 50,
     night: false, chase: false, marks: ['Afya Centre', 'Kenya National Archives', 'Hilton'] },
   { from: 'Kencom', to: 'Westlands', dist: 12000, time: 82, traffic: 1.0, checks: 1, rain: false, fare: 70,
-    night: false, chase: false, marks: ['KICC', 'GPO', 'Uhuru Park'] },
+    night: false, chase: false, marks: ['KICC', 'GPO', 'Uhuru Park', 'Sarit Centre'] },
   { from: 'Ambassadeur', to: 'Rongai', dist: 15000, time: 96, traffic: 1.15, checks: 2, rain: false, fare: 100,
-    night: false, chase: true, marks: ['Kenya National Archives', 'Hilton', 'Railways'] },
+    night: false, chase: true, marks: ['Kenya National Archives', 'Hilton', 'Railways', 'Nyayo Stadium'] },
   { from: 'Railways', to: 'Kitengela', dist: 18000, time: 110, traffic: 1.25, checks: 2, rain: true, fare: 120,
-    night: false, chase: false, marks: [] },
+    night: false, chase: false, marks: ['Nyayo Stadium'] },
   { from: 'Machakos Airport', to: 'Thika', dist: 21000, time: 124, traffic: 1.4, checks: 3, rain: false, fare: 150,
-    night: true, chase: true, marks: ['Odeon', 'Jeevanjee Gardens'] },
+    night: true, chase: true, marks: ['Odeon', 'Jeevanjee Gardens', 'Thika Road Mall'] },
 ];
 // Endless routes from Town after the five above: each +3,000 units, +15 s, +0.1 traffic, +KSh 10.
 const ENDLESS = [
-  { to: 'Embakasi', marks: ['Railways'] }, { to: 'Kikuyu', marks: ['Uhuru Park'] },
-  { to: 'Ngong', marks: ['GPO', 'Uhuru Park'] }, { to: 'Ruaka', marks: ['Uhuru Park'] },
-  { to: 'Kahawa', marks: ['Jeevanjee Gardens'] }, { to: 'Utawala', marks: ['Railways'] },
-  { to: 'Kitusuru', marks: ['Uhuru Park'] }, { to: 'Juja', marks: ['Jeevanjee Gardens'] },
-  { to: 'Syokimau', marks: ['Railways'] }, { to: 'Kawangware', marks: ['GPO', 'Uhuru Park'] },
+  { to: 'Embakasi', marks: ['Railways', 'Nyayo Stadium'] }, { to: 'Kikuyu', marks: ['Uhuru Park', 'Sarit Centre'] },
+  { to: 'Ngong', marks: ['GPO', 'Kenyatta National Hospital'] }, { to: 'Ruaka', marks: ['Uhuru Park'] },
+  { to: 'Kahawa', marks: ['Jeevanjee Gardens', 'Thika Road Mall'] }, { to: 'Utawala', marks: ['Railways'] },
+  { to: 'Kitusuru', marks: ['Uhuru Park', 'Sarit Centre'] }, { to: 'Juja', marks: ['Jeevanjee Gardens', 'Thika Road Mall'] },
+  { to: 'Syokimau', marks: ['Railways', 'Nyayo Stadium'] }, { to: 'Kawangware', marks: ['GPO', 'Kenyatta National Hospital'] },
 ];
 const ENDLESS_STEP = { dist: 3000, time: 15, traffic: 0.1, fare: 10 };
 
@@ -1510,6 +1510,43 @@ const LANDMARKS = {
     c.fillStyle = '#ff5d5d'; c.fillRect(cx + 4, cy + 18, 4, 3); c.fillStyle = '#ffd23f'; c.fillRect(cx - 2, cy + 30, 4, 3);
     treeDots(c, cx, cy, 160, 9, '#2f6b2a', '#55a542', true);
   } },
+  'Nyayo Stadium': { h: 150, label: 'Nyayo Stadium', draw(c, cx, cy) {
+    ground(c, cy, 150, '#8f8572');
+    c.fillStyle = '#d9d2c3'; c.beginPath(); c.ellipse(cx, cy, 23, 70, 0, 0, Math.PI * 2); c.fill();   // stands
+    c.fillStyle = 'rgba(0,0,0,.12)'; for (let i = 0; i < 12; i++) { c.beginPath(); c.ellipse(cx, cy, 23, 70, 0, i * 0.52, i * 0.52 + 0.06); c.lineTo(cx, cy); c.fill(); }
+    c.fillStyle = '#b5523b'; c.beginPath(); c.ellipse(cx, cy, 17, 58, 0, 0, Math.PI * 2); c.fill();     // running track
+    c.fillStyle = '#3f8f3a'; c.beginPath(); c.ellipse(cx, cy, 11, 45, 0, 0, Math.PI * 2); c.fill();     // pitch
+    c.strokeStyle = 'rgba(255,255,255,.7)'; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(cx - 9, cy); c.lineTo(cx + 9, cy); c.stroke();
+    c.beginPath(); c.arc(cx, cy, 4, 0, Math.PI * 2); c.stroke();
+  } },
+  'Kenyatta National Hospital': { h: 120, label: 'Kenyatta National Hospital', draw(c, cx, cy) {
+    ground(c, cy, 120, '#9d9483');
+    c.fillStyle = '#ece8df'; c.fillRect(cx - 20, cy - 54, 40, 108);
+    c.fillStyle = '#7d8b96';
+    for (let r = 0; r < 12; r++) for (let k = 0; k < 4; k++) c.fillRect(cx - 17 + k * 9, cy - 48 + r * 8.5, 6, 4);
+    c.fillStyle = '#fff'; c.fillRect(cx - 10, cy - 10, 20, 20);
+    c.fillStyle = '#d62828'; c.fillRect(cx - 2.5, cy - 7, 5, 14); c.fillRect(cx - 7, cy - 2.5, 14, 5);   // hospital cross
+  } },
+  'Thika Road Mall': { h: 110, label: 'Thika Road Mall', draw(c, cx, cy) {
+    ground(c, cy, 110, '#8f8a80');
+    c.fillStyle = '#cfd4d8'; c.fillRect(cx - 22, cy - 46, 44, 92);
+    c.fillStyle = '#9fb7c8'; c.fillRect(cx - 20, cy - 44, 12, 88);                                       // glass front
+    c.fillStyle = 'rgba(255,255,255,.35)'; for (let r = 0; r < 8; r++) c.fillRect(cx - 20, cy - 42 + r * 11, 12, 2);
+    c.fillStyle = '#e35d2b'; c.fillRect(cx - 4, cy - 26, 18, 52);
+    c.fillStyle = '#fff'; c.font = `7px ${DISPLAY}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    'TRM'.split('').forEach((ch, i) => c.fillText(ch, cx + 5, cy - 12 + i * 12));
+    c.fillStyle = '#5f6670'; for (let r = 0; r < 4; r++) c.fillRect(cx + 16, cy - 40 + r * 22, 4, 14);   // car park
+  } },
+  'Sarit Centre': { h: 110, label: 'Sarit Centre', draw(c, cx, cy) {
+    ground(c, cy, 110, '#958d7e');
+    c.fillStyle = '#e4d8c2'; c.fillRect(cx - 21, cy - 48, 42, 96);
+    c.fillStyle = '#b9a98d'; c.fillRect(cx - 21, cy - 48, 42, 6); c.fillRect(cx - 21, cy + 42, 42, 6);
+    c.fillStyle = '#6d8fa6'; for (let r = 0; r < 7; r++) c.fillRect(cx - 4, cy - 38 + r * 12, 20, 6);
+    c.fillStyle = '#1d4e89'; c.fillRect(cx - 19, cy - 32, 11, 64);
+    c.fillStyle = '#fff'; c.font = `6px ${DISPLAY}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.save(); c.translate(cx - 13.5, cy); c.rotate(-Math.PI / 2); c.fillText('SARIT', 0, 0); c.restore();
+  } },
   'generic': { h: 100, label: '', draw(c, cx, cy, m) {
     ground(c, cy, 100, '#9b917e');
     c.fillStyle = '#d4c7ad'; c.fillRect(cx - 20, cy - 44, 40, 88);
@@ -2253,7 +2290,7 @@ const SCREENS = {
       ${win ? '' : `<p class="muted">The tow-yard mechanic patched you up to ${Math.floor(c.cond)}%. You’ll run this route again.</p>`}
       <h3>Passengers taken this trip</h3><div class="board">${board}</div>
       <p>Wallet ${ksh(c.cash)} · Strikes <span class="strikes">${strikeDots(c.strikes)}</span></p>
-      <div class="row"><button class="btn big" data-act="${res.over ? 'over' : 'to-garage'}">${res.over ? 'See final score' : 'To the garage'}</button></div>
+      <div class="row"><button class="btn big" data-act="${res.over ? 'over' : 'to-garage'}">${res.over ? 'See final score' : 'To the garage'}</button>${win ? '<button class="btn ghost" data-act="share">Share</button>' : ''}</div>
     </div>`;
   },
   over() {
@@ -2262,7 +2299,7 @@ const SCREENS = {
       <p>The Sacco has taken back the keys to ${esc(c.name)}.</p>
       <p class="best">Score: ${ksh(c.total)}${G.newBest ? ' · new best!' : ''}</p>
       <p>Trips completed: ${c.tripNo} · Best score: ${ksh(G.best)}</p>
-      <div class="row"><button class="btn big" data-act="start">Drive again</button><button class="btn ghost" data-act="title">Title</button></div></div>`;
+      <div class="row"><button class="btn big" data-act="start">Drive again</button><button class="btn ghost" data-act="share">Share score</button><button class="btn ghost" data-act="title">Title</button></div></div>`;
   },
 };
 
@@ -2324,6 +2361,22 @@ function togglePause() {
   else { hideOverlay(); corner.hidden = false; }
 }
 
+// Share via the phone's share sheet, or copy the brag to the clipboard on desktop.
+async function shareScore(btn) {
+  const c = G.career, res = G.lastResult;
+  const text = G.mode === 'over'
+    ? `I earned ${ksh(c.total)} over ${c.tripNo} trips driving my nganya “${c.name}” in Matatu Rush.`
+    : `My nganya “${c.name}” just made it to ${res.route.to} stage in Matatu Rush with ${res.board[0].n} passengers and ${ksh(res.net)} in the bag.`;
+  const label = btn.textContent;
+  const flash = msg => { btn.textContent = msg; setTimeout(() => { if (btn.isConnected) btn.textContent = label; }, 1800); };
+  try {
+    if (navigator.share) { await navigator.share({ title: 'Matatu Rush', text }); return; }
+    await navigator.clipboard.writeText(text);
+    flash('Copied!');
+  } catch (e) {
+    if (e && e.name !== 'AbortError') flash('Couldn’t share');
+  }
+}
 function onAction(e) {
   const b = e.target.closest('[data-act]');
   if (!b || b.disabled) return;
@@ -2360,6 +2413,7 @@ function onAction(e) {
     case 'quit': G.paused = false; G.world = null; showScreen('title'); break;
     case 'to-garage': showScreen('garage'); break;
     case 'over': showScreen('over'); break;
+    case 'share': shareScore(b); break;
   }
   if (G.mode === 'garage' || G.mode === 'briefing') saveCareer();   // paint, repairs, upgrades, Sacco, tips
 }

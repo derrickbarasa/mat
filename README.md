@@ -1,0 +1,49 @@
+# Matatu Rush
+
+A top-down arcade driving game set in Nairobi. You drive a nganya (a decked-out matatu): pick up passengers at roadside stages, dodge potholes, bodas and kanjo, and beat the clock to the stage. Spend your fares on a stronger engine, graffiti and a sound system between trips.
+
+The whole game is one HTML file with no build step and no downloads apart from two Google Fonts. It works on a laptop keyboard or a phone touchscreen.
+
+## Play
+
+Open `index.html` in any modern browser.
+
+## Controls
+
+| Action | Keyboard | Phone |
+| --- | --- | --- |
+| Steer | ← → or A D | ◀ ▶ buttons, on-screen wheel, or tilt |
+| Gas | ↑ or W | Gas |
+| Brake | ↓ or S | Brake |
+| Hoot | Space | Hoot |
+| Pause | P or Esc | ❚❚ |
+| Sound on/off | M | 🔊 |
+
+Choose phone steering (buttons, wheel or tilt) in the garage or the pause menu.
+
+## How it works
+
+- **Passengers:** stop in the left lane beside a yellow STAGE sign to load people. Each one pays the route fare. Hoot as you approach to call more people over.
+- **Kanjo:** checkpoints fine you for carrying more than 14 or speeding through. On some routes a kanjo patrol then chases you; stay ahead until it gives up.
+- **Rival Saccos:** rival matatus race you to stages and take the waiting passengers.
+- **Routes:** five routes from Odeon → Railways up to Machakos Airport → Thika, then endless routes from Town. Expect rain and night driving, with real Nairobi landmarks along the way.
+- **Garage:** repair, buy upgrades, repaint, and optionally join a Sacco for a perk.
+- **Strikes:** running out of time or breaking down costs a strike and a tow fee. Three strikes ends the game. Your career is saved in the browser between visits.
+
+The first trip has a short built-in tutorial.
+
+## Tuning
+
+All routes, prices, upgrades and tuning numbers are plain data at the top of the script in `index.html` (`TUNE`, `ROUTES`, `UPGRADES`, `SACCOS`), so the game is easy to rebalance.
+
+## Balance tests
+
+`test-bot.js` runs the game's built-in driving bot headlessly, with no graphics, through whole trips. It needs Node.js.
+
+```sh
+node test-bot.js index.html trip1    # trip 1 over 20 seeds: outcome/seconds left/passengers/condition
+node test-bot.js index.html career   # three full careers with upgrades bought between trips
+node test-bot.js index.html worst2   # every route after a failure: patched-up matatu, no money
+```
+
+All sound is synthesised in the browser with the Web Audio API, so there are no audio files and no copyrighted music. The Saccos are fictional.
