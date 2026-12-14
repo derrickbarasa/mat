@@ -1,0 +1,466 @@
+// Matatu Simulator: renderer, fixed-step physics loop, cameras, game rules and menus.
+import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { buildWorld, ROAD_HALF, LANE, STOP_MAIN } from './world.js';
+import { BusPhysics, BUS, IDLE } from './busPhysics.js';
+import { BusVisuals, LIVERIES, EYE } from './busVisuals.js';
+import { Traffic } from './traffic.js';
+import { Passengers } from './passengers.js';
+import { GameAudio } from './audio.js';
+import { Controls } from './controls.js';
+import { Hud } from './hud.js';
+import { clamp, damp, wrapAngle, ksh } from './util.js';
+
+const FIX = 1 / 60;
+const SAVE_KEY = 'matatuSim.v1';
+const CAMS = ['Chase cam', 'Cockpit', 'Orbit cam'];
+const UP = new THREE.Vector3(0, 1, 0);
+const NO_INPUT = { throttle: 0, brake: 0, steer: 0, steerAbs: false, handbrake: false, horn: false };
+
+// ---------- renderer, scene, sky and light ----------
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const MAX_PR = Math.min(devicePixelRatio, 1.5);
+let pixelRatio = MAX_PR;
+renderer.setPixelRatio(pixelRatio);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#bcd6e8');
+scene.fog = new THREE.Fog('#d3e2ea', 260, 1150);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.15, 2500);
+
+const skyGeo = new THREE.SphereGeometry(1800, 32, 16), skyCol = [], horizon = new THREE.Color('#d3e2ea'), zenith = new THREE.Color('#3f86d0');
+for (let i = 0; i < skyGeo.attributes.position.count; i++) {
+  const c = horizon.clone().lerp(zenith, Math.pow(Math.max(0, skyGeo.attributes.position.getY(i) / 1800), 0.55));
+  skyCol.push(c.r, c.g, c.b);
+}
+skyGeo.setAttribute('color', new THREE.Float32BufferAttribute(skyCol, 3));
+const sky = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+scene.add(sky);
+scene.add(new THREE.HemisphereLight('#dceeff', '#6b5a3a', 1.15));
+const sun = new THREE.DirectionalLight('#fff1d6', 2.7);
+const SUN_DIR = new THREE.Vector3(-0.45, 0.8, 0.35).normalize();
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 10, far: 450 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
+scene.add(sun, sun.target);
+
+// ---------- physics and game objects ----------
+const phys = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.82, 0) });
+phys.broadphase = new CANNON.SAPBroadphase(phys);
+phys.defaultContactMaterial.friction = 0.2;
+phys.defaultContactMaterial.restitution = 0.05;
+
+const world = buildWorld(scene, phys);
+const bus = new BusPhysics(phys, world.spawn);
+const look = new BusVisuals(scene, renderer);
+const audio = new GameAudio();
+const input = new Controls();
+const hud = new Hud(world);
+const traffic = new Traffic(scene, phys, world, { honk: d => audio.beep(d) });
+const pax = new Passengers(scene, world, {
+  pay(amount, msg, comfort) {
+    G.cash += amount; G.earned += amount;
+    hud.say(`+${ksh(amount)}  “${msg}”`, comfort > 55 ? 'good' : 'warn');
+    audio.ching(); store();
+  },
+  boarded(dest) { hud.say(`Passenger to ${dest} boarded`, 'dim'); },
+});
+
+const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch { return {}; } })();
+function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cash: G.cash, livery: look.liveryKey === 'custom' ? 'nganya' : look.liveryKey, auto: bus.auto })); } catch { /* private mode */ } }
+if (LIVERIES[saved.livery]) look.setLivery(saved.livery);
+if (saved.auto === false) bus.setAuto(false);
+
+const G = {
+  mode: 'title', cam: 0, door: 0, doorTarget: 0, ind: 0, indTurned: false, lights: false, blink: 0, blinkOn: false,
+  cash: Number.isFinite(saved.cash) ? saved.cash : 0, earned: 0, time: 0,
+  near: null, overT: 0, fineCD: 0, harshCD: 0, hitCD: 0, prevSpeed: 0, accF: 0, flipT: 0, impacts: [],
+  lookYaw: 0, lookPitch: 0, dragging: false, chaseDist: 14, chaseYaw: world.spawn.yaw,
+  trans: 1, from: null, orbitOff: new THREE.Vector3(12, 6, 14), docked: -1, next: world.stages[1],
+};
+
+bus.body.addEventListener('collide', (e) => {
+  if (e.body === world.groundBody || e.body.isBump) return;
+  const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
+  if (v > 1.2) G.impacts.push({ v, car: e.body.car });
+});
+
+// ---------- fixed-step simulation ----------
+const prevPos = new CANNON.Vec3().copy(bus.body.position), prevQuat = new CANNON.Quaternion().copy(bus.body.quaternion);
+function fixedStep(controls) {
+  bus.doorsOpen = G.door > 0.01;
+  bus.update(FIX, controls);
+  const f = bus.forward();
+  traffic.step(FIX, { x: bus.body.position.x, z: bus.body.position.z, fx: f.x, fz: f.z });
+  prevPos.copy(bus.body.position); prevQuat.copy(bus.body.quaternion);
+  phys.step(FIX);
+  for (let i = 0; i < 4; i++) {   // speed bumps, felt once per axle
+    const b = bus.wheelState(i).bump, key = i < 2 ? 'hitF' : 'hitR';
+    if (!b || G.time - (b[key] ?? -9) < 1.5) continue;
+    b[key] = G.time;
+    const kmh = Math.abs(bus.speed * 3.6);
+    audio.bump(kmh / 5);
+    if (i < 2 && kmh > 20 && pax.count) {
+      pax.shake((kmh - 20) * 1.3);
+      hud.say(`Hit the bump at ${Math.round(kmh)} km/h! Passengers bounced`, 'warn');
+    }
+  }
+}
+
+// ---------- rules, stages and passengers ----------
+function fine(n, why) { G.cash -= n; hud.say(`Kanjo: ${why}. Fine ${ksh(n)}`, 'bad'); audio.fine(); store(); }
+
+function action(a) {
+  switch (a) {
+    case 'doors':
+      if (G.doorTarget === 0 && Math.abs(bus.speed) > 1.4) { hud.say('Stop the bus before opening the doors', 'warn'); break; }
+      G.doorTarget = 1 - G.doorTarget; audio.door(); break;
+    case 'cam': setCam((G.cam + 1) % 3); break;
+    case 'cam1': setCam(0); break;
+    case 'cam2': setCam(1); break;
+    case 'cam3': setCam(2); break;
+    case 'gearUp': case 'gearDown':
+      if (bus.auto) hud.say('Automatic gearbox. Press T for manual gears', 'dim');
+      else bus.shift(a === 'gearUp' ? 1 : -1);
+      break;
+    case 'gearMode': bus.setAuto(!bus.auto); hud.say(bus.auto ? 'Automatic gearbox' : 'Manual gearbox: E up, Q down', 'dim'); syncOptions(); store(); break;
+    case 'gearToggle':   // touch D/R button
+      if (Math.abs(bus.speed) > 0.6) { hud.say('Stop first to change direction', 'warn'); break; }
+      if (bus.auto) { bus.gear = bus.gear === -1 ? 1 : -1; audio.shift(); } else bus.shift(bus.gear === -1 ? 2 : -1 - bus.gear);
+      break;
+    case 'indL': G.ind = G.ind === -1 ? 0 : -1; G.indTurned = false; break;
+    case 'indR': G.ind = G.ind === 1 ? 0 : 1; G.indTurned = false; break;
+    case 'hazard': G.ind = G.ind === 2 ? 0 : 2; break;
+    case 'lights': G.lights = !G.lights; break;
+    case 'reset': resetBus(); break;
+    case 'pause': if (G.mode === 'drive') openMenu('pause'); else if (G.mode === 'pause') closeMenu(); break;
+    case 'mute': audio.setMuted(!audio.muted); hud.say(audio.muted ? 'Sound off' : 'Sound on', 'dim'); break;
+    case 'tune': audio.tune(); break;
+    case 'start': if (G.mode !== 'drive') closeMenu(); break;
+  }
+}
+
+function resetBus() {
+  const n = world.loop.nearest(bus.body.position.x, bus.body.position.z);
+  const s = world.loop.sample(n.u), off = ROAD_HALF - LANE / 2;
+  bus.place(s.x + s.lx * off, s.z + s.lz * off, Math.atan2(-s.tx, -s.tz));
+  prevPos.copy(bus.body.position); prevQuat.copy(bus.body.quaternion);
+  G.doorTarget = G.door = 0; G.chaseYaw = Math.atan2(-s.tx, -s.tz);
+  if (G.flipT > 1) { G.cash -= 300; hud.say(`Recovery truck: ${ksh(300)}`, 'bad'); }
+  G.flipT = 0; G.near = null;
+}
+
+const tmpV = new THREE.Vector3();
+function drive(dt) {
+  for (const a of input.take()) action(a);
+  if (G.mode !== 'drive') return;
+  const s = input.state;
+  G.door += clamp(G.doorTarget - G.door, -dt / 1.1, dt / 1.1);
+
+  // indicators blink, tick, and cancel themselves after the turn
+  G.blink = (G.blink + dt) % 0.8;
+  const on = G.blink < 0.4;
+  if (on !== G.blinkOn && G.ind) audio.tick(on);
+  G.blinkOn = on;
+  if (G.ind === 1 || G.ind === -1) {
+    if (bus.steer * G.ind > 0.35) G.indTurned = true;
+    else if (G.indTurned && Math.abs(bus.steer) < 0.08) { G.ind = 0; G.indTurned = false; }
+  }
+  for (const e of bus.events.splice(0)) { if (e === 'shift') audio.shift(); if (e === 'hiss') audio.hiss(1); }
+  audio.horn(s.horn);
+  audio.engine(bus.rpm, bus.gas);
+
+  const p = bus.body.position, f = bus.forward(), loop = world.loop;
+  G.near = loop.nearest(p.x, p.z, G.near ? G.near.i : -1);
+  const kmh = bus.speed * 3.6, limit = world.limitAt(G.near.u), onRoad = Math.abs(G.near.lat) < ROAD_HALF + 2;
+
+  // speed cameras
+  G.fineCD -= dt;
+  if (onRoad && Math.abs(kmh) > limit + 8) G.overT += dt; else G.overT = Math.max(0, G.overT - dt);
+  if (G.overT > 2.5 && G.fineCD <= 0) { fine(500, `speeding, ${Math.round(Math.abs(kmh))} in a ${limit} zone`); G.fineCD = 20; G.overT = 0; }
+
+  // red lights, judged at the front bumper
+  const fn = loop.nearest(p.x + f.x * 4.6, p.z + f.z * 4.6, G.near.i, 12);
+  const t = loop.t[fn.i], along = f.x * t.x + f.z * t.z;
+  for (const j of world.junctions) {
+    const du = loop.diff(fn.u, j.u), prev = j.prevDu;
+    j.prevDu = du;
+    if (prev === undefined || Math.abs(du - prev) > 5 || Math.abs(fn.lat) > ROAD_HALF + 1 || j.state('main') !== 'R') continue;
+    if ((fn.lat > 0 && along > 0.5 && prev < -STOP_MAIN && du >= -STOP_MAIN) || (fn.lat < 0 && along < -0.5 && prev > STOP_MAIN && du <= STOP_MAIN)) fine(1000, 'ran a red light');
+  }
+
+  // crashes
+  G.hitCD -= dt;
+  for (const hit of G.impacts.splice(0)) {
+    if (G.hitCD > 0) continue;
+    G.hitCD = 0.8;
+    audio.thud(hit.v);
+    pax.shake(hit.v * 6);
+    if (hit.car) { const cost = Math.round(Math.min(5000, 300 * hit.v) / 50) * 50; G.cash -= cost; hud.say(`Crash! You pay the other driver ${ksh(cost)}`, 'bad'); }
+    else if (hit.v > 2.5) hud.say('Crunch! Passengers are shaken', 'bad');
+  }
+
+  // rough driving upsets passengers
+  const accel = (bus.speed - G.prevSpeed) / dt;
+  G.prevSpeed = bus.speed;
+  G.accF += (accel - G.accF) * damp(6, dt);
+  const lat = Math.abs(bus.speed * bus.body.angularVelocity.y);
+  G.harshCD -= dt;
+  if (pax.count) {
+    if (G.accF < -5) { pax.shake(dt * 14); if (G.harshCD <= 0) { hud.say('Passengers thrown forward! Brake earlier', 'warn'); G.harshCD = 6; } }
+    if (lat > 3.6) { pax.shake(dt * 12); if (G.harshCD <= 0) { hud.say('Hold on! Take corners slower', 'warn'); G.harshCD = 6; } }
+  }
+
+  // stages
+  let docked = -1, inZone = -1;
+  for (const st of world.stages) {
+    const dx = p.x - st.x, dz = p.z - st.z;
+    const a = dx * st.tx + dz * st.tz, l = dx * st.lx + dz * st.lz, head = f.x * st.tx + f.z * st.tz;
+    if (Math.abs(a) < 6 && Math.abs(l) < 1.6 && head > 0.9) { inZone = st.i; if (Math.abs(bus.speed) < 0.6) docked = st.i; }
+    const du = loop.diff(G.near.u, st.u);
+    if (st.prevDu !== undefined && st.prevDu < 12 && du >= 12 && du - st.prevDu < 5 && G.near.lat > 0 && !st.served) {
+      const n = pax.passed(st.i);
+      if (n) hud.say(`“Dere, nilikuambia ${st.name}!” ${n} missed their stop`, 'bad');
+    }
+    if (Math.abs(du) > 80) st.served = false;
+    st.prevDu = du;
+    st.glow.state = docked === st.i ? (G.door > 0.9 ? 3 : 2) : inZone === st.i ? 1 : 0;
+  }
+  if (docked >= 0 && G.door > 0.95) world.stages[docked].served = true;
+  G.docked = docked;
+
+  const L = loop.len;
+  let best = Infinity;
+  for (const st of world.stages) {
+    let d = (((st.u - G.near.u) % L) + L) % L;
+    if (d > L - 12) d -= L;
+    if (d < best) { best = d; G.next = st; }
+  }
+  G.nextDist = Math.max(0, best);
+
+  look.doorPoint(tmpV);
+  pax.update(dt, { docked, doorOpen: G.door > 0.95, door: { x: tmpV.x, z: tmpV.z }, camX: camera.position.x, camZ: camera.position.z });
+  look.setRiders(pax.count);
+
+  // rolled over?
+  const upY = bus.body.quaternion.vmult(new CANNON.Vec3(0, 1, 0)).y;
+  G.flipT = upY < 0.5 ? G.flipT + dt : 0;
+
+  let hint = '';
+  if (G.flipT > 1.5) hint = 'Press R to call the recovery truck';
+  else if (docked >= 0 && G.door < 0.05) hint = 'Press F to open the doors';
+  else if (docked >= 0 && G.door > 0.95) {
+    const off = pax.alightingAt(docked), wait = pax.waitingAt(docked);
+    hint = off ? `${off} getting off…` : wait && pax.count < BUS.capacity ? `Boarding… ${wait} waiting` : 'All aboard. Close the doors (F) and go';
+  } else if (G.door > 0.05 && G.doorTarget === 1) hint = 'Close the doors (F) to drive';
+  else if (inZone >= 0) hint = 'Stop inside the box';
+  else if (bus.gear === -1 && bus.auto) hint = 'Reverse. Tap W from a stop to drive forward';
+  else if (G.nextDist < 120 && G.nextDist > 15) hint = `${G.next.name} stage ahead. Slow down`;
+
+  hud.update(dt, {
+    cash: G.cash, pax: pax.count, capacity: BUS.capacity, comfort: pax.comfort(),
+    next: { i: G.next.i, name: G.next.name, dist: G.nextDist, off: pax.alightingAt(G.next.i), waiting: pax.waitingAt(G.next.i) },
+    kmh, gear: bus.gear, auto: bus.auto, rpm: bus.rpm, indL: G.ind === -1 || G.ind === 2, indR: G.ind === 1 || G.ind === 2, blinkOn: G.blinkOn,
+    door: G.door, handbrake: s.handbrake, lights: G.lights, limit, over: Math.abs(kmh) > limit + 3, hint,
+    x: p.x, z: p.z, yaw: Math.atan2(-f.x, -f.z),
+  });
+}
+
+// ---------- cameras ----------
+const orbit = new OrbitControls(camera, canvas);
+orbit.enabled = false; orbit.enableDamping = true; orbit.enablePan = false;
+orbit.minDistance = 7; orbit.maxDistance = 45; orbit.maxPolarAngle = Math.PI * 0.48;
+const desiredPos = new THREE.Vector3(), desiredQuat = new THREE.Quaternion(), lookM = new THREE.Matrix4(), target = new THREE.Vector3();
+const euler = new THREE.Euler(0, 0, 0, 'YXZ'), qLook = new THREE.Quaternion();
+
+function setCam(n) {
+  if (n === G.cam) return;
+  G.from = { pos: camera.position.clone(), quat: camera.quaternion.clone() };
+  G.trans = 0; G.cam = n; G.lookYaw = G.lookPitch = 0;
+  orbit.enabled = false;
+  if (n === 2) G.orbitOff.set(Math.sin(G.chaseYaw + 0.8) * 16, 7, Math.cos(G.chaseYaw + 0.8) * 16);
+  hud.camera(CAMS[n]);
+}
+
+function updateCamera(dt, pose) {
+  const fwd = tmpV.set(0, 0, -1).applyQuaternion(pose.quat);
+  const busYaw = Math.atan2(-fwd.x, -fwd.z);
+  if (!G.dragging) { G.lookYaw *= 1 - damp(G.cam === 1 ? 1.5 : 2.5, dt); G.lookPitch *= 1 - damp(2.5, dt); }
+
+  if (G.mode === 'title') {   // slow showroom orbit
+    const a = performance.now() / 9000;
+    camera.position.set(pose.pos.x + Math.sin(a) * 15, pose.pos.y + 4.5, pose.pos.z + Math.cos(a) * 15);
+    camera.lookAt(pose.pos.x, pose.pos.y + 1, pose.pos.z);
+    G.chaseYaw = busYaw;
+    return;
+  }
+  if (G.cam === 0) {
+    G.chaseYaw += wrapAngle(busYaw - G.chaseYaw) * damp(3.2, dt);
+    const yaw = G.chaseYaw + G.lookYaw, d = G.chaseDist;
+    desiredPos.set(pose.pos.x + Math.sin(yaw) * d, pose.pos.y + 2.6 + d * 0.17, pose.pos.z + Math.cos(yaw) * d);
+    target.set(pose.pos.x - Math.sin(yaw) * 5, pose.pos.y + 1.4, pose.pos.z - Math.cos(yaw) * 5);
+    lookM.lookAt(desiredPos, target, UP); desiredQuat.setFromRotationMatrix(lookM);
+    if (G.trans >= 1) { camera.position.lerp(desiredPos, damp(12, dt)); camera.quaternion.copy(desiredQuat); }
+  } else if (G.cam === 1) {
+    desiredPos.set(EYE.x, EYE.y - BUS.rideY, EYE.z).applyQuaternion(pose.quat).add(pose.pos);
+    euler.set(G.lookPitch - 0.16, G.lookYaw, 0); qLook.setFromEuler(euler);   // tilted down to show the wheel and gauges
+    desiredQuat.copy(pose.quat).multiply(qLook);
+    if (G.trans >= 1) { camera.position.copy(desiredPos); camera.quaternion.copy(desiredQuat); }
+  } else {
+    target.set(pose.pos.x, pose.pos.y + 1, pose.pos.z);
+    if (G.trans >= 1) {
+      orbit.enabled = true;
+      orbit.target.copy(target);
+      camera.position.copy(target).add(G.orbitOff);
+      orbit.update();
+      G.orbitOff.copy(camera.position).sub(target);
+    } else {
+      desiredPos.copy(target).add(G.orbitOff);
+      lookM.lookAt(desiredPos, target, UP); desiredQuat.setFromRotationMatrix(lookM);
+    }
+  }
+  if (G.trans < 1) {   // glide between cameras
+    G.trans = Math.min(1, G.trans + dt / 0.7);
+    const e = G.trans * G.trans * (3 - 2 * G.trans);
+    camera.position.lerpVectors(G.from.pos, desiredPos, e);
+    camera.quaternion.slerpQuaternions(G.from.quat, desiredQuat, e);
+  }
+}
+
+canvas.addEventListener('pointerdown', (e) => { if (G.cam !== 2 && G.mode === 'drive') { G.dragging = true; canvas.setPointerCapture(e.pointerId); } });
+canvas.addEventListener('pointermove', (e) => {
+  if (!G.dragging) return;
+  G.lookYaw = clamp(G.lookYaw - e.movementX * 0.005, -2.8, 2.8);
+  if (G.cam === 1) G.lookPitch = clamp(G.lookPitch - e.movementY * 0.004, -0.7, 0.5);
+});
+const endDrag = () => { G.dragging = false; };
+canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('wheel', (e) => { if (G.cam === 0) G.chaseDist = clamp(G.chaseDist + e.deltaY * 0.01, 8, 30); }, { passive: true });
+
+// ---------- menus ----------
+const $ = id => document.getElementById(id);
+const menu = $('menu');
+function openMenu(kind) {
+  G.mode = kind === 'pause' ? 'pause' : 'title';
+  $('btnGo').textContent = kind === 'pause' ? 'Resume' : G.cash ? 'Continue shift' : 'Start shift';
+  $('menuSub').textContent = kind === 'pause'
+    ? `Paused. Wallet ${ksh(G.cash)}, earned ${ksh(G.earned)} this session.`
+    : 'Route 45, Kencom ⇄ Githurai. Pick people up at the stages, keep them comfortable and stay on the right side of the kanjo.';
+  menu.hidden = false; $('hud').hidden = true; $('touch').hidden = true;
+  audio.horn(false);
+  if (audio.ctx) audio.engine(IDLE, 0);
+}
+function closeMenu() {
+  audio.start();
+  if (G.mode === 'title') { G.trans = 0; G.from = { pos: camera.position.clone(), quat: camera.quaternion.clone() }; hud.camera(CAMS[G.cam]); }
+  G.mode = 'drive';
+  menu.hidden = true; $('hud').hidden = false; $('touch').hidden = !input.isTouch;
+  last = performance.now();
+}
+$('btnGo').addEventListener('click', closeMenu);
+
+const lv = $('liveries');
+for (const [key, L] of Object.entries(LIVERIES)) {
+  const b = document.createElement('button');
+  b.className = 'btn ghost swatch'; b.textContent = L.name; b.dataset.key = key;
+  b.addEventListener('click', () => { look.setLivery(key); syncOptions(); store(); });
+  lv.appendChild(b);
+}
+$('fileLivery').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { await look.loadLiveryFile(f); syncOptions(); } catch { alert('That image could not be loaded.'); }
+  e.target.value = '';
+});
+$('fileGlb').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { await look.loadGLB(f); } catch (err) { console.error(err); alert('That model could not be loaded. Use a binary .glb file.'); }
+  e.target.value = ''; syncOptions();
+});
+$('btnTurn').addEventListener('click', () => look.turnGLB());
+$('btnBuiltIn').addEventListener('click', () => { look.clearGLB(); syncOptions(); });
+$('optGear').addEventListener('change', (e) => { bus.setAuto(e.target.value === 'auto'); store(); });
+function syncOptions() {
+  for (const b of lv.children) b.classList.toggle('on', b.dataset.key === look.liveryKey);
+  $('btnTurn').hidden = $('btnBuiltIn').hidden = !look.glb;
+  $('optGear').value = bus.auto ? 'auto' : 'manual';
+}
+syncOptions();
+
+// ---------- main loop ----------
+const pose = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
+const qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+const wheels = [0, 1, 2, 3];
+let last = performance.now(), acc = 0;
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+// dynamic resolution keeps integrated graphics near 50+ fps
+const perf = { t: 0, n: 0 };
+function adaptResolution(raw) {
+  if (raw > 0.2) return;   // a background tab, not a slow GPU
+  perf.t += raw; perf.n++;
+  if (perf.t < 2) return;
+  const avg = perf.t / perf.n;
+  perf.t = perf.n = 0;
+  const next = avg > 1 / 40 ? Math.max(0.6, pixelRatio - 0.15) : avg < 1 / 56 ? Math.min(MAX_PR, pixelRatio + 0.1) : pixelRatio;
+  if (Math.abs(next - pixelRatio) > 0.01) { pixelRatio = next; renderer.setPixelRatio(pixelRatio); resize(); }
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const raw = (now - last) / 1000, dt = Math.min(0.05, raw);
+  last = now;
+  adaptResolution(raw);
+  if (G.mode !== 'pause') {
+    G.time += dt;
+    acc += dt;
+    let n = 0;
+    while (acc >= FIX && n < 5) { fixedStep(G.mode === 'drive' ? input.state : NO_INPUT); acc -= FIX; n++; }
+    if (n === 5) acc = 0;
+    world.update(dt, G.time);
+  }
+  drive(G.mode === 'pause' ? 0 : dt);
+
+  const alpha = acc / FIX, b = bus.body;
+  pose.pos.set(prevPos.x + (b.position.x - prevPos.x) * alpha, prevPos.y + (b.position.y - prevPos.y) * alpha, prevPos.z + (b.position.z - prevPos.z) * alpha);
+  qa.set(prevQuat.x, prevQuat.y, prevQuat.z, prevQuat.w); qb.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w);
+  pose.quat.slerpQuaternions(qa, qb, alpha);
+  look.update(dt, {
+    pos: pose.pos, quat: pose.quat, wheels: wheels.map(i => bus.wheelState(i)), speed: G.mode === 'pause' ? 0 : bus.speed,
+    steer: bus.steer, rpm: bus.rpm, kmh: bus.speed * 3.6, door: G.door, braking: bus.brake > 0.05, reversing: bus.gear === -1,
+    lights: G.lights, indL: G.ind === -1 || G.ind === 2, indR: G.ind === 1 || G.ind === 2, blinkOn: G.blinkOn,
+    cockpit: G.cam === 1 && G.trans >= 1 && G.mode === 'drive',
+    latAcc: G.mode === 'drive' ? bus.speed * b.angularVelocity.y : 0, accel: G.mode === 'drive' ? G.accF : 0,
+  });
+  traffic.render(alpha, camera.position.x, camera.position.z);
+  updateCamera(dt, pose);
+  sky.position.copy(camera.position);
+  sun.position.copy(pose.pos).addScaledVector(SUN_DIR, 220);
+  sun.target.position.copy(pose.pos);
+  renderer.render(scene, camera);
+}
+
+openMenu('title');
+document.body.classList.add('ready');
+window.__simReady = true;
+// handy from the console; tick() runs the game without waiting for frames
+window.__sim = {
+  G, bus, world, pax, traffic, look, input, camera, renderer, scene,
+  tick(seconds, controls = {}) {
+    const c = { ...NO_INPUT, ...controls };
+    for (let t = 0; t < seconds; t += FIX) { fixedStep(c); world.update(FIX, G.time); G.time += FIX; drive(FIX); }
+  },
+};
+requestAnimationFrame(frame);

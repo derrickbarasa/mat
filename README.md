@@ -49,4 +49,21 @@ node test-bot.js index.html career   # three full careers with upgrades bought b
 node test-bot.js index.html worst2   # every route after a failure: patched-up matatu, no money
 ```
 
+## Matatu Simulator (3D)
+
+`matatu/` holds a separate 3D driving sim in the style of Bus Simulator Indonesia: you drive a 33-seater nganya round a Nairobi loop (Kencom, Ngara, Pangani, Thika Road, Roysambu, Kasarani, Githurai) with a chase, cockpit or orbit camera. It uses Three.js and cannon-es from the jsDelivr CDN through an import map, with no build step.
+
+ES modules don't load from `file://`, so serve the folder:
+
+```sh
+cd matatu
+python -m http.server 8000    # then open http://localhost:8000/
+```
+
+- **Stages:** stop inside the glowing box, open the doors with F, and passengers get off, pay, and board. Fares drop when you brake hard, corner fast, hit bumps fast or crash.
+- **Kanjo:** speed cameras (50 km/h in town, 80 on Thika Road) and red-light fines at the four junctions.
+- **Bus:** raycast-vehicle physics with soft suspension, a 6-speed automatic or manual gearbox, handbrake, indicators, headlights and a sliding door.
+- **Garage:** three built-in liveries, or upload your own PNG livery or a `.glb` bus model.
+- **Code:** `js/world.js` (route, junctions, buildings, stages), `js/busPhysics.js`, `js/busVisuals.js`, `js/traffic.js`, `js/passengers.js`, `js/audio.js`, `js/controls.js`, `js/hud.js`, `js/main.js`.
+
 All sound is synthesised in the browser with the Web Audio API, so there are no audio files and no copyrighted music. The Saccos are fictional.

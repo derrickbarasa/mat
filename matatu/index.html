@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Matatu Simulator Nairobi</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+      "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <div id="loading">Loading Nairobi…</div>
+  <div id="filewarn" class="warnbox" hidden>
+    <b>Open this through a local web server.</b>
+    Browsers block ES modules from <code>file://</code>. In this folder run
+    <code>python -m http.server 8000</code> and open <code>http://localhost:8000/</code>.
+  </div>
+  <div id="netwarn" class="warnbox" hidden>
+    <b>The 3D engine didn't load.</b> Three.js and cannon-es come from the jsDelivr CDN, so you need an internet connection the first time.
+  </div>
+
+  <div id="hud" hidden>
+    <div class="panel stats">
+      <div id="cash" class="cash">KSh 0</div>
+      <div class="line"><span>Passengers</span><b id="pax">0/33</b></div>
+      <div class="line"><span>Comfort</span><div class="bar"><i id="comfort"></i></div></div>
+    </div>
+    <div class="panel next">
+      <small>Next stage</small>
+      <b id="nextName">Ngara</b>
+      <span id="nextDist">0 m</span>
+      <em id="nextInfo"></em>
+    </div>
+    <canvas id="map" width="200" height="200"></canvas>
+    <div id="limit"><span id="limitNum">50</span></div>
+    <div id="toasts"></div>
+    <div id="hint"></div>
+    <div id="camLabel"></div>
+    <div class="dash">
+      <div id="indL" class="ind">◀</div>
+      <div class="speed"><b id="kmh">0</b><small>km/h</small></div>
+      <div class="gearbox"><b id="gear">D1</b><small id="gearMode">AUTO</small></div>
+      <div class="rpmwrap"><small>RPM</small><div class="rpmbar"><i id="rpm"></i></div></div>
+      <div class="lamps"><span id="lpDoor">DOORS</span><span id="lpPark">(P)</span><span id="lpLights">LIGHTS</span></div>
+      <div id="indR" class="ind">▶</div>
+    </div>
+  </div>
+
+  <div id="touch" hidden>
+    <div id="wheel"><div class="rim"><i></i></div></div>
+    <div class="tbtns">
+      <button data-act="doors">Doors</button>
+      <button data-hold="horn">Horn</button>
+      <button data-act="cam">Cam</button>
+      <button data-act="gearToggle">D / R</button>
+      <button data-hold="hand">Hand&shy;brake</button>
+      <button data-act="pause">❚❚</button>
+    </div>
+    <div class="pedals"><button id="tBrake">BRAKE</button><button id="tGas">GAS</button></div>
+  </div>
+
+  <div id="menu" hidden>
+    <div class="card">
+      <h1>Matatu <span>Simulator</span></h1>
+      <p id="menuSub" class="sub"></p>
+      <div class="row"><button class="btn big" id="btnGo">Start shift</button></div>
+      <div class="cols">
+        <section>
+          <h2>How it works</h2>
+          <p>Stop inside the glowing box at each stage, open the doors with <kbd>F</kbd>, let people off and on, then close the doors and go.</p>
+          <p>Passengers pay when they get off. Braking hard, fast corners, bumps taken fast and crashes all cut what they pay. Kanjo fine you for speeding and red lights.</p>
+          <h2>Garage</h2>
+          <div class="liveries" id="liveries"></div>
+          <label class="file">Upload a livery image (PNG or JPG)<input type="file" id="fileLivery" accept="image/*"></label>
+          <label class="file">Load a bus model (.glb)<input type="file" id="fileGlb" accept=".glb,model/gltf-binary"></label>
+          <div class="row small"><button class="btn ghost" id="btnTurn" hidden>Turn model 180°</button><button class="btn ghost" id="btnBuiltIn" hidden>Use the built-in bus</button></div>
+          <label class="opt">Gearbox <select id="optGear"><option value="auto">Automatic</option><option value="manual">Manual</option></select></label>
+          <p class="muted">A livery image wraps both sides of the bus. About 4:1 works best. The bottom third shows below the windows.</p>
+        </section>
+        <section>
+          <h2>Controls</h2>
+          <table class="keys">
+            <tr><td><kbd>W</kbd> <kbd>S</kbd></td><td>Accelerate, brake. From a stop, press S again to reverse</td></tr>
+            <tr><td><kbd>A</kbd> <kbd>D</kbd></td><td>Steer</td></tr>
+            <tr><td><kbd>Space</kbd></td><td>Handbrake</td></tr>
+            <tr><td><kbd>F</kbd></td><td>Open or close the doors</td></tr>
+            <tr><td><kbd>H</kbd> <kbd>K</kbd></td><td>Air horn, horn tune</td></tr>
+            <tr><td><kbd>Z</kbd> <kbd>X</kbd> <kbd>V</kbd></td><td>Indicators left, right, hazards</td></tr>
+            <tr><td><kbd>L</kbd></td><td>Headlights</td></tr>
+            <tr><td><kbd>C</kbd> or <kbd>1</kbd>–<kbd>3</kbd></td><td>Chase, cockpit, orbit camera. Drag to look around, scroll to zoom</td></tr>
+            <tr><td><kbd>T</kbd>, <kbd>E</kbd> <kbd>Q</kbd></td><td>Automatic or manual gearbox, gear up and down</td></tr>
+            <tr><td><kbd>R</kbd></td><td>Put the bus back on the road</td></tr>
+            <tr><td><kbd>M</kbd>, <kbd>P</kbd> / <kbd>Esc</kbd></td><td>Sound on or off, pause</td></tr>
+          </table>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/filecheck.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
