@@ -445,6 +445,9 @@ function loadCareer() {
   c.tips = Math.floor(num(d.tips, 0, 1e6) ?? 0);
   c.sacco = saccoById(d.sacco) ? d.sacco : null;
   c.tutorialDone = !!d.tutorialDone;
+  if (d.inTrip) {   // the page was closed mid-trip: same as abandoning it
+    c.strikes++; c.cash -= TUNE.towFee; c.total -= TUNE.towFee; c.cond = Math.max(c.cond, TUNE.towMinCond); c.abandoned = true;
+  }
   for (const u of UPGRADES) c.lv[u.id] = Math.floor(num(d.lv && d.lv[u.id], 0, u.max) ?? 0);
   return c.strikes >= TUNE.strikes ? null : c;
 }
@@ -1331,7 +1334,9 @@ function updateChase(w, dt) {
     fine(w, 'Pulled over by kanjo', C.fine);
     w.timeLeft -= C.timePenalty; p.v = 0; p.frozen = C.freeze;
     if (n) {
+      const cut = Math.round(w.fare * w.st.mk.cut / 10) * 10;   // the makanga hands back his share too
       w.passengers.splice(0, n); w.fares = Math.max(0, w.fares - n * w.fare);
+      w.cut = Math.max(0, w.cut - n * cut); w.stats.you = Math.max(0, w.stats.you - n);
       say(w, `“Aki, tumechelewa!” ${n} took their fare back`, '#ffd0a8', W / 2, null, true);
     } else say(w, `Lost ${C.timePenalty} seconds at the roadside`, '#ffd0a8', W / 2, null, true);
     endChase(w);
@@ -1438,7 +1443,7 @@ function settleTrip(c, w) {
     c.strikes++;
     w.cond = Math.max(w.cond, TUNE.towMinCond);
   }
-  c.cash += net; c.total += net; c.cond = Math.round(w.cond);
+  c.cash += net; c.total += net; c.cond = Math.round(w.cond); delete c.inTrip;
   const board = [{ name: 'You', n: w.stats.you, col: c.body }].concat(
     SACCOS.filter(s => s.id !== c.sacco).map(s => ({ name: s.name, n: w.stats[s.id], col: s.body })));
   return { outcome: w.outcome, lines, net, over: c.strikes >= TUNE.strikes, route: w.route, board, fines: finesTotal };
@@ -2479,7 +2484,8 @@ const SCREENS = {
         const s = loadCareer();
         if (!s) return '<div class="row"><button class="btn big" data-act="start">Start driving</button></div>';
         return `<div class="row"><button class="btn big" data-act="continue">Continue</button><button class="btn ghost" data-act="start">New game</button></div>
-          <p class="muted">Saved: ${esc(s.name)}, trip ${s.tripNo + 1}, wallet ${ksh(s.cash)}, strikes ${strikeDots(s.strikes)}. A new game replaces it.</p>`;
+          <p class="muted">Saved: ${esc(s.name)}, trip ${s.tripNo + 1}, wallet ${ksh(s.cash)}, strikes ${strikeDots(s.strikes)}. A new game replaces it.</p>
+          ${s.abandoned ? '<p class="warn">You left your last trip halfway, so it counts as a strike and a tow fee.</p>' : ''}`;
       })()}
       <div class="row"><button class="btn ghost" data-act="daily">Daily challenge</button><button class="btn ghost" data-act="ach">🏆 ${achCount()}/${ACHIEVEMENTS.length}</button></div>
     </div>`;
@@ -2597,13 +2603,17 @@ const SCREENS = {
   },
   pause() {
     return `<div class="card"><h2>Paused</h2><p>Take a breath. The passengers are waiting.</p>${steerPicker()}
-      <div class="row"><button class="btn big" data-act="resume">Resume</button><button class="btn ghost" data-act="quit">Quit to title</button></div></div>`;
+      <div class="row"><button class="btn big" data-act="resume">Resume</button>${G.daily
+        ? '<button class="btn ghost" data-act="quit">Quit to title</button>'
+        : '<button class="btn ghost" data-act="abandon">Abandon trip</button>'}</div>
+      ${G.daily ? '' : `<p class="muted">Abandoning refunds your passengers and costs a strike and the ${ksh(TUNE.towFee)} tow fee.</p>`}</div>`;
   },
   result() {
     const res = G.lastResult, c = G.career, win = res.outcome === 'win';
-    const head = win ? `${esc(res.route.to)} stage!` : res.outcome === 'time' ? 'Time’s up' : 'Broken down';
+    const head = win ? `${esc(res.route.to)} stage!` : { time: 'Time’s up', quit: 'Trip abandoned' }[res.outcome] || 'Broken down';
     const msg = win ? 'You made it. The conductor counts the cash.'
-      : res.outcome === 'time' ? 'Time’s up. Your passengers got off and walked.' : 'Your nganya broke down by the roadside.';
+      : res.outcome === 'time' ? 'Time’s up. Your passengers got off and walked.'
+      : res.outcome === 'quit' ? 'You pulled over and handed everyone their fare back.' : 'Your nganya broke down by the roadside.';
     const rows = res.lines.map(l => `<tr><td>${esc(l.label)}</td><td class="${l.amt < 0 ? 'neg' : ''}">${l.amt ? ksh(l.amt) : '—'}</td></tr>`).join('');
     const max = Math.max(1, ...res.board.map(b => b.n));
     const board = res.board.slice().sort((a, b) => b.n - a.n).map(b =>
@@ -2667,6 +2677,7 @@ function startTrip() {
   const c = G.career;
   G.daily = null; G.newAch = [];
   G.world = newWorld(routeFor(c.tripNo), c, false);
+  c.inTrip = true; saveCareer();   // closing the page mid-trip counts as abandoning it
   beginDriving();
 }
 function startDaily() {
@@ -2742,7 +2753,8 @@ function onAction(e) {
   initAudio(); sfx('click');
   switch (act) {
     case 'start': G.career = newCareer(); showScreen('garage'); break;
-    case 'continue': G.career = loadCareer() || newCareer(); showScreen('garage'); break;
+    case 'continue': G.career = loadCareer() || newCareer(); delete G.career.abandoned; showScreen('garage'); break;
+    case 'abandon': G.paused = false; endTrip(G.world, 'quit'); finishTrip(); break;
     case 'steer':
       chooseSteer(b.dataset.m).then(() => {
         if (G.mode === 'garage') refreshGarage(`[data-act="steer"][data-m="${G.steer}"]`);
