@@ -1,6 +1,8 @@
 // AI traffic: saloons, 14-seater vans, pickups, lorries and boda bodas. They keep left,
 // follow the car ahead, stop at red lights, queue behind the bus and pass it when it's parked.
 // Rival matatus work your route: they speed to each stage and load the people waiting there.
+// Roads off your route have their own traffic. Where your route turns at a junction, cars from the
+// other roads go straight on to join it, and some of the cars on it go straight on and leave.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -22,6 +24,8 @@ export const RIVALS = [
 ];
 const KERB = 1.5 * LANE;   // the kerb lane, where the stages are
 const PER_STOP = [3, 7];   // how many a rival loads at one stage
+const HIDE = 70;           // cars only appear or vanish at the end of a road this far from the bus
+const MIX = ['saloon', 'saloon', 'saloon', 'van', 'van', 'pickup', 'lorry', 'boda'];
 const PAINT = ['#f2f2f2', '#c0c4c8', '#1c1c1c', '#9b1c1c', '#1d3f8f', '#e0e0e0', '#5d6d7e', '#7a5c3c'];
 
 const geoCache = {};
@@ -115,9 +119,10 @@ function buildCar(type, livery) {
 
 export class Traffic {
   constructor(scene, phys, world, hooks) {
-    this.world = world; this.hooks = hooks; this.cars = [];
+    this.scene = scene; this.phys = phys; this.world = world; this.hooks = hooks; this.cars = [];
     this.speedMul = 1;   // below 1 in rush hour
-    const loop = world.loop;
+    const loop = world.loop, R = world.route, home = world.spawn;
+    for (const p of [loop, ...world.side]) p.cars = [];
     const add = (path, dir, off, u, type, livery) => {
       const t = TYPES[type], mesh = makeCar(type, livery);
       scene.add(mesh);
@@ -126,27 +131,65 @@ export class Traffic {
       phys.addBody(body);
       const c = { path, dir, off, offTarget: off, u, v: 0, type, len: t.len, mesh, body, vMax: rand(...t.v), blockT: 0, hornT: 0, wait: false, px: 0, pz: 0, pyaw: 0, x: 0, z: 0, yaw: 0 };
       body.car = c;
-      this.pose(c); this.cars.push(c); c.px = c.x; c.pz = c.z; c.pyaw = c.yaw;
+      this.pose(c); this.cars.push(c); path.cars.push(c); c.px = c.x; c.pz = c.z; c.pyaw = c.yaw;
       body.position.set(c.x, 0, c.z);
       return c;
     };
     const spawnU = world.stages[0].u;
-    this.rivals = RIVALS.map((r, k) => Object.assign(add(loop, 1, KERB, loop.wrap(spawnU + 300 + (k * loop.len) / 3), 'rival', r),
+    this.rivals = RIVALS.slice(0, R.rivals).map((r, k) => Object.assign(add(loop, 1, KERB, loop.wrap(spawnU + 300 + (k * loop.len) / R.rivals), 'rival', r),
       { rival: r, walking: 0, dwell: -1, stage: -1, lastStage: -1, took: 0, want: 0, callT: 0, doorX: 0, doorZ: 0 }));
-    for (let k = 0; k < 44; k++) {
-      const dir = k % 2 ? 1 : -1;
-      const type = pick(['saloon', 'saloon', 'saloon', 'van', 'van', 'pickup', 'lorry', 'boda']);
-      const kerb = type === 'boda' || type === 'lorry' ? true : rand() < 0.5;
-      let u = 0;
-      for (let tries = 0; tries < 20; tries++) {   // keep clear of the bus and of each other
-        u = rand(0, loop.len);
-        if (Math.abs(loop.diff(u, spawnU)) > 60 && this.cars.every(o => o.path !== loop || o.dir !== dir || Math.abs(loop.diff(o.u, u)) > 25)) break;
+    const scatter = (path, n, types) => {
+      for (let k = 0; k < n; k++) {
+        const dir = k % 2 ? 1 : -1, type = pick(types);
+        const kerb = type === 'boda' || type === 'lorry' ? true : rand() < 0.5;
+        let u = 0;
+        for (let tries = 0; tries < 20; tries++) {   // keep clear of the bus and of each other
+          u = rand(0, path.len);
+          const s = path.sample(u);
+          if ((s.x - home.x) ** 2 + (s.z - home.z) ** 2 > 60 ** 2 && path.cars.every(o => o.dir !== dir || Math.abs(path.diff(o.u, u)) > 25)) break;
+        }
+        add(path, dir, path.wide ? dir * (kerb ? 1.5 * LANE : 0.5 * LANE) : dir * 2.1, u, type);
       }
-      add(loop, dir, dir * (kerb ? 1.5 * LANE : 0.5 * LANE), u, type);
+    };
+    scatter(loop, Math.round((44 * loop.len) / 3220), MIX);   // as busy per kilometre on every route
+    for (const p of world.side) scatter(p, p.wide ? 2 * Math.max(1, Math.round(p.len / 150)) : 4, p.wide ? MIX : ['saloon', 'saloon', 'pickup', 'van', 'boda']);
+    // the joins: where cars arriving at the end of a side road carry on along the route (p.onto), and
+    // where cars on the route can carry on into a side road (exits)
+    this.exits = []; this.joins = [];
+    for (const p of world.side) {
+      if (!p.join) continue;
+      p.onto = [null, null];
+      [0, 1].forEach(k => {
+        if (!p.join[k]) return;
+        const u = k ? p.len : 0, s = p.sample(u), n = loop.nearest(s.x, s.z), t = loop.sample(n.u);
+        const along = Math.sign(t.tx * s.tx + t.tz * s.tz);
+        p.onto[k] = { u: n.u, dir: k ? along : -along };   // arriving at this end
+        this.joins.push({ x: s.x, z: s.z });
+        this.exits.push({ u: n.u, dir: k ? -along : along, path: p, pdir: k ? -1 : 1, pu: u });   // leaving from it
+      });
     }
-    for (const p of world.cross) for (const dir of [1, -1]) for (let k = 0; k < 2; k++) {
-      add(p, dir, dir * 2.1, dir > 0 ? 10 + k * 40 : p.len - 10 - k * 40, pick(['saloon', 'saloon', 'pickup', 'van', 'boda']));
-    }
+  }
+
+  // room for c in its lane at u on path p, going dir: clear ahead, and nobody right alongside behind
+  room(c, p, dir, u) {
+    const off = dir * Math.abs(c.offTarget);
+    return p.cars.every(o => {
+      if (o === c || o.wait || o.dir !== dir || Math.abs(o.off - off) > 1.8) return true;
+      const d = p.diff(o.u, u) * dir, len = (o.len + c.len) / 2;
+      return d > len + 3 || d < -len - 0.5;
+    });
+  }
+
+  move(c, p, dir, u) {   // over from one road to another where they meet
+    c.path.cars.splice(c.path.cars.indexOf(c), 1); p.cars.push(c);
+    c.path = p; c.dir = dir; c.u = u;
+    c.off = c.offTarget = dir * Math.abs(c.offTarget);
+  }
+
+  // take every car out of the scene and the physics, before traffic is made for another route
+  dispose() {
+    for (const c of this.cars) { this.scene.remove(c.mesh); c.mesh.geometry.dispose(); this.phys.removeBody(c.body); }
+    this.cars = []; this.rivals = [];
   }
 
   pose(c) {
@@ -159,9 +202,9 @@ export class Traffic {
 
   // at the start of a day, one rival sets off just behind you, so there's a race to the first stages
   startDay() {
-    const loop = this.world.loop, u0 = this.world.stages[0].u;
+    const loop = this.world.loop, u0 = this.world.stages[0].u, n = this.rivals.length;
     this.rivals.forEach((c, k) => {
-      Object.assign(c, { u: loop.wrap(u0 + (k ? 300 + (k * loop.len) / 3 : -70)), off: k ? KERB : 0.5 * LANE, offTarget: k ? KERB : 0.5 * LANE, v: k ? c.v : 8, dwell: -1, lastStage: k ? -1 : 0 });
+      Object.assign(c, { u: loop.wrap(u0 + (k ? 300 + (k * loop.len) / n : -70)), off: k ? KERB : 0.5 * LANE, offTarget: k ? KERB : 0.5 * LANE, v: k ? c.v : 8, dwell: -1, lastStage: k ? -1 : 0 });
       this.pose(c); c.px = c.x; c.pz = c.z; c.pyaw = c.yaw; c.body.position.set(c.x, 0, c.z);
     });
   }
@@ -207,7 +250,7 @@ export class Traffic {
     const s = path.sample(c.u), bx = bus.x - s.x, bz = bus.z - s.z;
     const along = (bx * s.tx + bz * s.tz) * c.dir, lat = bx * s.lx + bz * s.lz;
     if (Math.abs(lat - off) < 2.8 && along > -bus.front - bus.rear - 4 && along < ahead) return false;
-    return this.cars.every(o => o === c || o.wait || o.path !== path || o.dir !== c.dir || Math.abs(o.offTarget - off) > 1 || Math.abs(path.diff(o.u, c.u)) > 14);
+    return path.cars.every(o => o === c || o.wait || o.dir !== c.dir || Math.abs(o.offTarget - off) > 1 || Math.abs(path.diff(o.u, c.u)) > 14);
   }
 
   // move cars out of the space a bus has just appeared in, e.g. a coach bought while parked in traffic
@@ -233,20 +276,31 @@ export class Traffic {
     for (const c of this.cars) {
       c.px = c.x; c.pz = c.z; c.pyaw = c.yaw;
       const path = c.path;
-      if (c.wait) {   // side-street cars wait off-map until the start is clear
+      if (c.wait) {   // cars off your route wait off-map until the start of their road is clear and out of sight
+        if (path.join?.[c.dir > 0 ? 0 : 1]) { c.dir = -c.dir; c.off = c.offTarget = -c.offTarget; }   // cars only appear at the far end
         const start = c.dir > 0 ? 0 : path.len, s = path.sample(start);
-        const clear = this.cars.every(o => o === c || o.wait || o.path !== path || o.dir !== c.dir || Math.abs(o.u - start) > 15)
-          && (bus.x - s.x) ** 2 + (bus.z - s.z) ** 2 > 400;
+        const clear = path.cars.every(o => o === c || o.wait || o.dir !== c.dir || Math.abs(o.u - start) > 15)
+          && (bus.x - s.x) ** 2 + (bus.z - s.z) ** 2 > HIDE * HIDE;
         if (clear) { c.wait = false; c.u = start; c.v = 6; c.mesh.visible = true; this.pose(c); c.px = c.x; c.pz = c.z; c.pyaw = c.yaw; c.body.position.set(c.x, 0, c.z); }
         continue;
       }
-      const limit = path.closed ? this.world.limitAt(c.u) / 3.6 : 40 / 3.6;
+      const limit = (path.closed ? this.world.limitAt(c.u) : path.limit || 40) / 3.6;
       const vMax = limit * c.vMax * this.speedMul;
       let gap = 200, byBus = false, slow = null, player = false;
-      for (const o of this.cars) {
-        if (o === c || o.wait || o.path !== path || o.dir !== c.dir || Math.abs(o.off - c.off) > 1.8) continue;
+      for (const o of path.cars) {
+        if (o === c || o.wait || o.dir !== c.dir || Math.abs(o.off - c.off) > 1.8) continue;
         const d = this.ahead(c, o), g = d - (o.len + c.len) / 2;
         if (d < gap + o.len && g < gap) { gap = g; slow = o; }
+      }
+      if (this.joins.some(j => (c.x - j.x) ** 2 + (c.z - j.z) ** 2 < 45 * 45)) {   // where roads join, follow the cars on the other road too
+        const hx = -Math.sin(c.yaw), hz = -Math.cos(c.yaw);
+        for (const o of this.cars) {
+          if (o.path === path || o.wait || Math.cos(o.yaw - c.yaw) < 0.5) continue;
+          const bx = o.x - c.x, bz = o.z - c.z, ah = bx * hx + bz * hz;
+          if (ah <= 0 || ah > 40 || Math.abs(bx * hz - bz * hx) > 1.8) continue;
+          const g = ah - (o.len + c.len) / 2;
+          if (g < gap) { gap = g; slow = o; }
+        }
       }
       // pull round a rival loading at a stage like a parked bus; rivals also pass slow traffic
       byBus = slow && gap < 25 && ((slow.dwell >= 0) || (c.rival && slow.v < 0.6 * limit * c.vMax));
@@ -258,6 +312,15 @@ export class Traffic {
         if (front > -1 && front < 80) {
           const light = st.j.state(st.group);
           if (light === 'R' || (light === 'Y' && front > 9)) gap = Math.min(gap, Math.max(front, 0));
+        }
+      }
+      if (!path.closed) {
+        const k = c.dir > 0 ? 1 : 0, left = c.dir > 0 ? path.len - c.u : c.u, onto = path.onto?.[k];
+        if (onto) {   // joining your route: wait at the end for a gap in the lane
+          if (left < 25 && !this.room(c, this.world.loop, onto.dir, onto.u)) gap = Math.min(gap, Math.max(0, left));
+        } else {   // the end of the road: wait there while the bus is near enough to see us vanish
+          const e = path.p[k ? path.n - 1 : 0];
+          if ((bus.x - e.x) ** 2 + (bus.z - e.z) ** 2 < HIDE * HIDE) gap = Math.min(gap, Math.max(0, left - c.len / 2));
         }
       }
       // the player's bus, sampled at four points from nose to tail
@@ -280,19 +343,29 @@ export class Traffic {
       acc = clamp(acc, -9, 1.6);
       c.v = Math.max(0, v + acc * dt);
       if (gap < 0.3) c.v = 0;
+      const u0 = c.u;
       c.u += c.v * c.dir * dt;
+      if (path.closed && !c.rival) {   // straight on at a junction where your route turns, now and then
+        for (const x of this.exits) {
+          if (x.dir !== c.dir || path.diff(x.u, u0) * c.dir <= 0 || path.diff(x.u, c.u) * c.dir > 0) continue;
+          if (rand() < 0.7 && this.room(c, x.path, x.pdir, x.pu)) this.move(c, x.path, x.pdir, x.pu);
+          break;
+        }
+      }
 
       // stuck behind the parked bus: hoot, then pull into the other lane if it's free
       if (byBus && c.v < 0.5) c.blockT += dt; else c.blockT = Math.max(0, c.blockT - dt);
       c.hornT -= dt;
       if (c.blockT > 2.5 && c.hornT <= 0) { c.hornT = rand(5, 9); this.hooks.honk(Math.hypot(bus.x - c.x, bus.z - c.z)); }
-      if (path.closed && c.blockT > (c.rival ? 1.5 : 3) && (!c.approach || player)) {   // a rival heading for a stop only pulls round your bus
+      if (path.wide && c.blockT > (c.rival ? 1.5 : 3) && (!c.approach || player)) {   // a rival heading for a stop only pulls round your bus
         const other = c.dir * (Math.abs(c.offTarget) > LANE ? 0.5 * LANE : 1.5 * LANE);
         if (this.laneFree(c, other, bus)) { c.offTarget = other; c.blockT = 0; }
       }
       c.off += clamp(c.offTarget - c.off, -1.4 * dt, 1.4 * dt);
 
-      if (!path.closed && (c.u > path.len || c.u < 0)) {
+      const onto = !c.path.closed && c.path.onto?.[c.dir > 0 ? 1 : 0];
+      if (onto && (c.u > c.path.len || c.u < 0)) this.move(c, this.world.loop, onto.dir, onto.u);
+      else if (!c.path.closed && (c.u > c.path.len || c.u < 0)) {
         c.wait = true; c.mesh.visible = false; c.body.position.set(0, -50, 0); c.body.velocity.setZero();
         continue;
       }

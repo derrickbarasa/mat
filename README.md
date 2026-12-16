@@ -51,7 +51,7 @@ node test-bot.js index.html worst2   # every route after a failure: patched-up m
 
 ## Matatu Simulator (3D)
 
-`matatu/` holds a separate 3D driving sim in the style of Bus Simulator Indonesia: you drive a 33-seater nganya (or later a 51-seater coach) round a Nairobi loop (Kencom, Ngara, Pangani, Thika Road, Roysambu, Kasarani, Githurai) with a chase, cockpit or orbit camera. It uses Three.js and cannon-es from the jsDelivr CDN through an import map, with no build step.
+`matatu/` holds a separate 3D driving sim in the style of Bus Simulator Indonesia: you drive a 33-seater nganya (or later a 51-seater coach) on one of three Nairobi routes from Kencom: Thika Road (Ngara, Pangani, Roysambu, Kasarani, Githurai), Westlands (Museum Hill, Westlands, Kangemi, Kileleshwa) or Eastleigh (Ngara, Eastleigh, Juja Road), with a chase, cockpit or orbit camera. It uses Three.js and cannon-es from the jsDelivr CDN through an import map, with no build step.
 
 ES modules don't load from `file://`, so serve the folder:
 
@@ -60,11 +60,12 @@ cd matatu
 python -m http.server 8000    # then open http://localhost:8000/
 ```
 
-- **Shift:** each day runs from 14:00. Drive two loops and sign off at Kencom by 18:00 for an on-time bonus. At the end a pay summary settles your fares against fines, crash damage, fuel and the owner's daily target, and you keep the rest. Timings and prices are in `js/shift.js`.
+- **Routes:** pick a route before the day starts. Thika Road (45) is long and fast with three rivals. Westlands (23) is town roads with fewer, better-paying passengers and one rival. Eastleigh (9) has big crowds on cheap fares and two rivals. Westlands and Eastleigh turn off the ring road at the lights, and a hint tells you which way. Roads off your route have their own traffic. Routes are defined in `js/world.js`.
+- **Shift:** each day runs from 14:00. Drive the route's loops (two on Thika Road, three on the others) and sign off at Kencom by 18:00 for an on-time bonus. At the end a pay summary settles your fares against fines, crash damage, fuel and the owner's daily target, and you keep the rest. Timings and prices are in `js/shift.js`.
 - **Day, night and rain:** the light follows the shift clock, with sunset around 18:45. The evening shift (16:30 to 20:30) runs through rush hour (bigger crowds, slower traffic) into the dark, when windows and street lamps light up and you need headlights or the kanjo fine you. Some days it rains: the road gets slippery and fares go up 30%. The menu gives the day's forecast. This lives in `js/sky.js`.
-- **Rival matatus:** three rival nganyas (purple, black and blue on the minimap) work the same loop. They speed, pull into the stage box ahead of you and load whoever is waiting, so you race them to stages or pass one that's loading and take the next stage. One sets off just behind you at the start of each day.
+- **Rival matatus:** rival nganyas (purple, black and blue on the minimap) work the same route. They speed, pull into the stage box ahead of you and load whoever is waiting, so you race them to stages or pass one that's loading and take the next stage. One sets off just behind you at the start of each day.
 - **Stages:** stop inside the glowing box, open the doors with F, and passengers get off, pay, and board. Fares drop when you brake hard, corner fast, hit bumps fast or crash.
-- **Kanjo:** speed cameras (50 km/h in town, 80 on Thika Road) and red-light fines at the four junctions.
+- **Kanjo:** speed cameras (50 km/h in town, 80 on Thika Road) and red-light fines at the junctions.
 - **Bus:** raycast-vehicle physics with soft suspension, a 6-speed automatic or manual gearbox, handbrake, indicators, headlights and a sliding door.
 - **Garage:** spend take-home pay on a stronger engine (more power, more fuel), better brakes (shorter stops, fewer jolted passengers) a sound system (happy riders tip), and a makanga (conductor, KSh 2,500 to hire, then KSh 600 a shift) who loads people faster, calls your stops, shouts more people over while you wait with the doors open, and keeps waiting passengers from rivals as you pull in. For KSh 45,000 you can trade up to a 51-seater coach: bigger crowds wait for it at the stages, but it's heavier, burns more fuel and the owner's target rises to KSh 6,500. Prices and effects are in `js/garage.js`. Pick one of three built-in liveries, or upload your own PNG livery or a `.glb` bus model.
 - **Code:** `js/world.js` (route, junctions, buildings, stages), `js/shift.js`, `js/sky.js`, `js/garage.js`, `js/busPhysics.js`, `js/busVisuals.js`, `js/traffic.js`, `js/passengers.js`, `js/audio.js`, `js/controls.js`, `js/hud.js`, `js/main.js`.

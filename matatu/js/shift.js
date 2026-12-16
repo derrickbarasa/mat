@@ -8,13 +8,13 @@ export const SHIFTS = {
 };
 export const SHIFT = {
   minPerSec: 0.14,                // game minutes per real second: 4 game hours ≈ 29 real minutes
-  loops: 2, bonus: 500, fuelPrice: 180,   // the owner's target comes with the bus
+  bonus: 500, fuelPrice: 180,   // the owner's target comes with the bus, and the number of loops with the route
 };
 
 export const clockText = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
 
 export class Shift {
-  constructor(loop, day = 1, kind = 'afternoon') { this.loop = loop; this.target = 0; this.wage = 0; this.kind = SHIFTS[kind] ? kind : 'afternoon'; this.reset(day); }
+  constructor(loop, day = 1, kind = 'afternoon') { this.loop = loop; this.loops = 2; this.target = 0; this.wage = 0; this.kind = SHIFTS[kind] ? kind : 'afternoon'; this.reset(day); }
 
   get start() { return SHIFTS[this.kind].start; }
   get due() { return SHIFTS[this.kind].due; }
@@ -24,7 +24,7 @@ export class Shift {
   }
 
   get late() { return this.clock > this.due; }
-  get lastLoop() { return this.loopsDone >= SHIFT.loops; }   // all loops driven; sign off at Kencom
+  get lastLoop() { return this.loopsDone >= this.loops; }   // all loops driven; sign off at Kencom
   get fuelCost() { return Math.round(this.litres * SHIFT.fuelPrice / 10) * 10; }
 
   // u: where the bus is along the loop. Returns true when a loop has just been completed.
@@ -36,7 +36,7 @@ export class Shift {
       if (Math.abs(d) < 20) this.prog += d;   // ignore the jump when the bus is put back on the road
     }
     this.lastU = u;
-    if (this.loopsDone < SHIFT.loops && this.prog >= (this.loopsDone + 1) * this.loop.len - 8) { this.loopsDone++; return true; }
+    if (this.loopsDone < this.loops && this.prog >= (this.loopsDone + 1) * this.loop.len - 8) { this.loopsDone++; return true; }
     return false;
   }
 

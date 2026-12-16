@@ -1,5 +1,6 @@
-// The route: a Nairobi loop from Kencom out along Thika Road and back, with junctions,
-// traffic lights, speed bumps, roadside buildings and stages (bus stops). Kenya drives on the left.
+// The city: a ring road from Kencom out along Thika Road and back, with branch roads to Westlands
+// and Eastleigh, junctions, traffic lights, speed bumps, roadside buildings and stages (bus stops).
+// Each matatu route is a closed loop over these roads. Kenya drives on the left.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -9,28 +10,56 @@ export const LANE = 3.5;
 export const ROAD_HALF = 2 * LANE;          // two lanes each way
 export const CROSS_HALF = 4.5;              // side streets: one lane each way
 export const PAVE = 3.5;
-export const STOP_MAIN = CROSS_HALF + 5;    // stop line distance from a junction centre on the main road
-export const STOP_CROSS = ROAD_HALF + 4;    // and on a side street
 const STEP = 2;                             // metres between road samples
-const CROSS_LEN = 90;                       // side streets run this far either side of the junction
+const CROSS_LEN = 90;                       // side streets and stubs run this far beyond a junction
+const CORNER = 14;                          // a route turning at a junction rounds the corner from this far out
 
-// Loop control points [x, z] in metres; north is -z
+// Ring control points [x, z] in metres; north is -z
 const LOOP = [[0, 80], [0, -100], [0, -260], [40, -340], [140, -370], [280, -380], [430, -400], [600, -470],
   [800, -490], [980, -420], [1100, -280], [1130, -80], [1080, 110], [940, 230], [740, 270], [520, 270],
   [320, 260], [160, 240], [50, 190], [10, 140]];
 
+// Branch roads leave the ring at one junction and rejoin it at another, crossing it at both ends
+// with a stub beyond. They're four lanes wide like the ring.
+const BRANCHES = {
+  westlands: { from: [0, -20], to: [0, 100], via: [[-180, -40], [-330, -110], [-480, -190], [-640, -200], [-760, -120], [-765, 20], [-640, 110], [-460, 140], [-260, 115]] },
+  eastleigh: { from: [230, -378], to: [630, 270], via: [[250, -260], [300, -130], [420, -10], [540, 110], [612, 188]] },
+};
+const JUNCTIONS = [[0, -190]];   // plain crossroads with a side street
+const EXTRA_BUMPS = [[250, 262], [0, -235]];
+
+// stages are on the left of a road in the direction it was drawn
 export const STAGES = [
   { name: 'Kencom', at: [0, 30] }, { name: 'Ngara', at: [0, -110] }, { name: 'Pangani', at: [370, -390] },
   { name: 'Muthaiga', at: [880, -472] }, { name: 'Roysambu', at: [1128, -170] }, { name: 'Kasarani', at: [860, 250] },
   { name: 'Githurai', at: [420, 268] },
+  { name: 'Museum Hill', road: 'westlands', at: [-150, -36] }, { name: 'Westlands', road: 'westlands', at: [-560, -198] },
+  { name: 'Kangemi', road: 'westlands', at: [-768, -50] }, { name: 'Kileleshwa', road: 'westlands', at: [-550, 128] },
+  { name: 'Eastleigh 1st Ave', road: 'eastleigh', at: [270, -200] }, { name: 'Eastleigh', road: 'eastleigh', at: [360, -70] },
+  { name: 'Juja Road', road: 'eastleigh', at: [480, 50] },
 ];
-const JUNCTIONS = [[0, -20], [0, -190], [230, -378], [630, 270]];
-const EXTRA_BUMPS = [[250, 262], [0, -235]];
+
+// fare and crowd scale what passengers pay and how many wait; loops make the shifts about as long
+export const ROUTES = {
+  thika: { no: 45, name: 'Thika Road', ends: 'Kencom ⇄ Githurai', call: 'Kencom, Githurai!', loops: 2, rivals: 3, fare: 1, crowd: 1,
+    about: 'Long and fast, 80 out on Thika Road. Three rivals.' },
+  westlands: { no: 23, name: 'Westlands', branch: 'westlands', ends: 'Kencom ⇄ Kangemi', call: 'Westlands, Kangemi!', loops: 3, rivals: 1, fare: 1.3, crowd: 0.7,
+    about: 'Town roads at 50. Fewer people, but office workers pay more. One rival.' },
+  eastleigh: { no: 9, name: 'Eastleigh', branch: 'eastleigh', ends: 'Kencom ⇄ Eastleigh', call: 'Eastleigh, Section Three!', loops: 3, rivals: 2, fare: 0.8, crowd: 1.4,
+    about: 'Short hops and big crowds on cheap fares. Two rivals.' },
+};
+
 // [main light, side street light, seconds]
 const PHASES = [['G', 'R', 18], ['Y', 'R', 3], ['R', 'R', 2], ['R', 'G', 11], ['R', 'Y', 3], ['R', 'R', 2]];
 const CYCLE = PHASES.reduce((a, p) => a + p[2], 0);
 const SHOPS = ['KINYOZI', 'NYAMA CHOMA', 'HARDWARE', 'CHEMIST', 'BUTCHERY', 'CYBER CAFE', 'SALON', 'MOBILE MONEY',
   'HOTEL & LODGING', 'MAMA MBOGA', 'WINES & SPIRITS', 'TAILOR', 'MITUMBA', 'CHIPS & SMOKIES'];
+// roadside building plots: city blocks, Eastleigh's packed shops, and low houses and shops out of town
+const STYLES = {
+  city: { w: [14, 26], d: [12, 22], h: [10, 46], gap: [1, 4], open: 0, back: 0, sign: 0, glass: 0.5 },
+  estate: { w: [9, 16], d: [10, 16], h: [6, 20], gap: [0.3, 1.5], open: 0, back: 0, sign: 0.9, glass: 0 },
+  out: { w: [8, 15], d: [8, 13], h: [3.5, 8.5], gap: [3, 22], open: 0.25, back: 4, sign: 0.75, glass: 0 },
+};
 
 export class Path {
   constructor(points, closed) {
@@ -185,13 +214,20 @@ function staticBox(phys, hx, hy, hz, x, y, z, yaw) {
   return b;
 }
 
+
 // ---------- the world ----------
 export function buildWorld(scene, phys) {
   reseed(20251);
-  const curve = new THREE.CatmullRomCurve3(LOOP.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
-  const N = Math.round(curve.getLength() / STEP);
-  const loop = new Path(curve.getSpacedPoints(N).slice(0, N), true);
-  const W = { loop, junctions: [], stages: [], bumps: [], cross: [], occ: [] };
+  const V = (x, z) => new THREE.Vector3(x, 0, z);
+  const smooth = (pts, closed) => {   // a Catmull-Rom curve through [x, z] points, sampled every STEP metres
+    const curve = new THREE.CatmullRomCurve3(pts.map(([x, z]) => V(x, z)), closed, 'centripetal');
+    const N = Math.round(curve.getLength() / STEP);
+    return new Path(closed ? curve.getSpacedPoints(N).slice(0, N) : curve.getSpacedPoints(N), closed);
+  };
+  const ring = smooth(LOOP, true);
+  // roads: { path, half, limit for traffic off your route, style of the plots beside it }
+  const W = { ring, junctions: [], allStages: [], bumps: [], roads: [], branches: {}, occ: [] };
+  W.roads.push({ path: ring, half: ROAD_HALF, style: s => (s.x < 330 ? 'city' : 'out') });
 
   // ground and sky-facing physics plane
   const ground = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC });
@@ -211,33 +247,60 @@ export function buildWorld(scene, phys) {
   grassTex.repeat.set(160, 160);
   const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2),
     new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }));
-  groundMesh.position.set(500, 0, -100); groundMesh.receiveShadow = true;
+  groundMesh.position.set(300, 0, -100); groundMesh.receiveShadow = true;
   scene.add(groundMesh);
 
-  // junctions
-  for (const [jx, jz] of JUNCTIONS) {
-    const n = loop.nearest(jx, jz);
-    const s = loop.sample(n.u);
-    const a = new THREE.Vector3(s.x - s.lx * CROSS_LEN, 0, s.z - s.lz * CROSS_LEN);
-    const pts = [];
-    for (let k = 0; k <= (2 * CROSS_LEN) / STEP; k++) pts.push(a.clone().add(new THREE.Vector3(s.lx * k * STEP, 0, s.lz * k * STEP)));
-    const path = new Path(pts, false);
+  // junctions on the ring: its lights are the 'main' group, the road crossing it is 'cross'
+  const addJunction = ([x, z], half) => {
+    const n = ring.nearest(x, z), s = ring.sample(n.u);
     const j = {
-      u: n.u, x: s.x, z: s.z, tx: s.tx, tz: s.tz, lx: s.lx, lz: s.lz, path, uC: CROSS_LEN, clock: rand(0, CYCLE),
-      lamps: {},
+      u: n.u, x: s.x, z: s.z, tx: s.tx, tz: s.tz, lx: s.lx, lz: s.lz, half, stop: { main: half + 5, cross: ROAD_HALF + 4 },
+      clock: rand(0, CYCLE), lamps: {},
       state(group) {
         let t = this.clock % CYCLE;
         for (const p of PHASES) { if (t < p[2]) return group === 'main' ? p[0] : p[1]; t -= p[2]; }
         return 'R';
       },
     };
-    loop.stops.push({ u: loop.wrap(n.u - STOP_MAIN), dir: 1, j, group: 'main' }, { u: loop.wrap(n.u + STOP_MAIN), dir: -1, j, group: 'main' });
-    path.stops.push({ u: CROSS_LEN - STOP_CROSS, dir: 1, j, group: 'cross' }, { u: CROSS_LEN + STOP_CROSS, dir: -1, j, group: 'cross' });
-    W.junctions.push(j); W.cross.push(path);
+    W.junctions.push(j);
+    return j;
+  };
+  for (const at of JUNCTIONS) {
+    const j = addJunction(at, CROSS_HALF), pts = [];
+    for (let k = 0; k <= (2 * CROSS_LEN) / STEP; k++) pts.push(V(j.x + j.lx * (k * STEP - CROSS_LEN), j.z + j.lz * (k * STEP - CROSS_LEN)));
+    W.roads.push({ path: new Path(pts, false), half: CROSS_HALF, limit: 40 });
   }
+  const STYLE_OF = { westlands: s => (s.z < 0 ? 'city' : 'out'), eastleigh: () => 'estate' };
+  for (const [key, b] of Object.entries(BRANCHES)) {
+    const ja = addJunction(b.from, ROAD_HALF), jb = addJunction(b.to, ROAD_HALF);
+    // square across the ring at both ends, towards the side the branch goes
+    const side = (j, [x, z]) => Math.sign((x - j.x) * j.lx + (z - j.z) * j.lz);
+    const sa = side(ja, b.via[0]), sb = side(jb, b.via[b.via.length - 1]);
+    const out = (j, s, d) => [j.x + j.lx * s * d, j.z + j.lz * s * d];
+    const path = smooth([out(ja, sa, -CROSS_LEN), [ja.x, ja.z], out(ja, sa, 40), ...b.via, out(jb, sb, 40), [jb.x, jb.z], out(jb, sb, -CROSS_LEN)], false);
+    W.branches[key] = { path, ja, jb, ua: path.nearest(ja.x, ja.z).u, ub: path.nearest(jb.x, jb.z).u };
+    W.roads.push({ path, half: ROAD_HALF, limit: 50, style: STYLE_OF[key] });
+  }
+
+  // stop lines where a path crosses or turns at a junction, for traffic each way
+  W.addStops = (path) => {
+    path.stops = [];
+    for (const j of W.junctions) {
+      const n = path.nearest(j.x, j.z);
+      if (n.d > 6) continue;
+      const a = path.sample(n.u - 25), b = path.sample(n.u + 25);   // the arms it arrives and leaves by
+      const arm = s => (Math.abs(s.tx * j.tx + s.tz * j.tz) > 0.7 ? 'main' : 'cross');
+      const gIn = arm(a), gOut = arm(b), dIn = j.stop[gIn], dOut = j.stop[gOut];
+      const pIn = path.nearest(j.x - a.tx * dIn, j.z - a.tz * dIn, n.i, 30), pOut = path.nearest(j.x + b.tx * dOut, j.z + b.tz * dOut, n.i, 30);
+      path.stops.push({ u: pIn.u, dir: 1, j, group: gIn }, { u: pOut.u, dir: -1, j, group: gOut });
+    }
+  };
+  for (const r of W.roads) { r.path.limit = r.limit; r.path.wide = r.half === ROAD_HALF; W.addStops(r.path); }
 
   // roads
   const mainMat = new THREE.MeshStandardMaterial({ map: roadTex(2 * ROAD_HALF, 4), roughness: 0.92 });
+  const branchMat = mainMat.clone();   // drawn under the ring where they cross
+  Object.assign(branchMat, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
   const crossMat = new THREE.MeshStandardMaterial({ map: roadTex(2 * CROSS_HALF, 2), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
   const paveMat = new THREE.MeshStandardMaterial({
     map: canvasTex(64, 64, (g) => { g.fillStyle = '#b3ada2'; g.fillRect(0, 0, 64, 64); noise(g, 64, 64, 400, 0.2); g.strokeStyle = '#8f897f'; g.strokeRect(0, 0, 64, 64); }, true),
@@ -248,19 +311,23 @@ export function buildWorld(scene, phys) {
     side: THREE.DoubleSide, roughness: 0.9,
   });
   const addMesh = (geo, mat, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.receiveShadow = shadow; scene.add(m); return m; };
-
-  addMesh(ribbon(loop, 0, loop.n, [[ROAD_HALF, 0.03, 0], [-ROAD_HALF, 0.03, 1]], 16), mainMat);
   const kerbs = (path, i0, i1, half) => {
     addMesh(ribbon(path, i0, i1, [[half + PAVE, 0.14, 0], [half, 0.14, 1]], PAVE), paveMat);
     addMesh(ribbon(path, i0, i1, [[-half, 0.14, 0], [-half - PAVE, 0.14, 1]], PAVE), paveMat);
     addMesh(ribbon(path, i0, i1, [[half, 0.14, 0], [half, 0.02, 1]], 2), kerbMat);
     addMesh(ribbon(path, i0, i1, [[-half, 0.02, 0], [-half, 0.14, 1]], 2), kerbMat);
   };
-  for (const [i0, i1] of spans(loop, W.junctions.map(j => [j.u - CROSS_HALF - 0.5, j.u + CROSS_HALF + 0.5]))) kerbs(loop, i0, i1, ROAD_HALF);
-  const gap = ROAD_HALF + PAVE;
-  for (const p of W.cross) {
-    addMesh(ribbon(p, 0, p.n - 1, [[CROSS_HALF, 0.02, 0], [-CROSS_HALF, 0.02, 1]], 16), crossMat);
-    for (const [i0, i1] of spans(p, [[CROSS_LEN - ROAD_HALF - 0.5, CROSS_LEN + ROAD_HALF + 0.5]])) kerbs(p, i0, i1, CROSS_HALF);
+  for (const r of W.roads) {
+    const p = r.path, isRing = p === ring;
+    if (isRing) addMesh(ribbon(p, 0, p.n, [[ROAD_HALF, 0.03, 0], [-ROAD_HALF, 0.03, 1]], 16), mainMat);
+    else addMesh(ribbon(p, 0, p.n - 1, [[r.half, 0.02, 0], [-r.half, 0.02, 1]], 16), r.half === ROAD_HALF ? branchMat : crossMat);
+    // no kerbs across the junctions: the width of the other road
+    const cuts = [];
+    for (const j of W.junctions) {
+      const n = p.nearest(j.x, j.z), h = isRing ? j.half : ROAD_HALF;
+      if (n.d < 6) cuts.push([n.u - h - 0.5, n.u + h + 0.5]);
+    }
+    for (const [i0, i1] of spans(p, cuts)) kerbs(p, i0, i1, r.half);
   }
 
   // zebra crossings, stop lines and traffic lights
@@ -275,15 +342,15 @@ export function buildWorld(scene, phys) {
   const lampGeo = new THREE.SphereGeometry(0.12, 10, 8);
   for (const j of W.junctions) {
     for (const k of [-1, 1]) {
-      const d = CROSS_HALF + 2.2;
+      const d = j.half + 2.2, sm = j.stop.main;
       scene.add(flat(2 * ROAD_HALF - 1, 3, zebraMat, j.x + j.tx * d * k, 0.04, j.z + j.tz * d * k, j.tx, j.tz));
-      scene.add(flat(ROAD_HALF - 0.4, 0.45, whiteMat, j.x - k * j.tx * STOP_MAIN + k * j.lx * ROAD_HALF / 2, 0.04,
-        j.z - k * j.tz * STOP_MAIN + k * j.lz * ROAD_HALF / 2, j.tx, j.tz));
+      scene.add(flat(ROAD_HALF - 0.4, 0.45, whiteMat, j.x - k * j.tx * sm + k * j.lx * ROAD_HALF / 2, 0.04,
+        j.z - k * j.tz * sm + k * j.lz * ROAD_HALF / 2, j.tx, j.tz));
     }
     for (const group of ['main', 'cross']) {
       const mats = { R: new THREE.MeshBasicMaterial({ color: '#3a0d0d' }), Y: new THREE.MeshBasicMaterial({ color: '#3a300d' }), G: new THREE.MeshBasicMaterial({ color: '#0d3a17' }) };
       j.lamps[group] = mats;
-      const [hx, hz, D, half] = group === 'main' ? [j.tx, j.tz, STOP_MAIN, ROAD_HALF] : [j.lx, j.lz, STOP_CROSS, CROSS_HALF];
+      const [hx, hz, D, half] = group === 'main' ? [j.tx, j.tz, j.stop.main, ROAD_HALF] : [j.lx, j.lz, j.stop.cross, j.half];
       for (const s of [1, -1]) {
         const dx = hx * s, dz = hz * s, lx = dz, lz = -dx;   // approach heading and its left
         const px = j.x - dx * D + lx * (half + 1.1), pz = j.z - dz * D + lz * (half + 1.1);
@@ -302,13 +369,13 @@ export function buildWorld(scene, phys) {
     map: canvasTex(128, 16, (g) => { for (let x = 0; x < 128; x += 16) { g.fillStyle = (x / 16) % 2 ? '#1c1c1c' : '#f0c419'; g.fillRect(x, 0, 16, 16); } }, true),
   });
   bumpMat.map.repeat.set(4, 1);
-  const addBump = (u) => {
-    const s = loop.sample(u), yaw = yawOf(s.tx, s.tz);
+  const addBump = (path, u) => {
+    const s = path.sample(u), yaw = yawOf(s.tx, s.tz);
     const m = new THREE.Mesh(new THREE.BoxGeometry(2 * ROAD_HALF, 0.14, 0.7), bumpMat);
     m.position.set(s.x, 0.0, s.z); m.rotation.y = yaw; m.receiveShadow = true; scene.add(m);
     const b = staticBox(phys, ROAD_HALF, 0.07, 0.35, s.x, 0, s.z, yaw);
     b.isBump = true;
-    W.bumps.push({ u, body: b });
+    W.bumps.push({ body: b });
   };
 
   // stages
@@ -318,12 +385,14 @@ export function buildWorld(scene, phys) {
     const gr = g.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, col);
     g.fillStyle = gr; g.fillRect(0, 0, 4, 64);
   });
-  STAGES.forEach((def, i) => {
-    const n = loop.nearest(def.at[0], def.at[1]);
-    const s = loop.sample(n.u), yaw = yawOf(s.tx, s.tz), off = ROAD_HALF - LANE / 2;
-    const st = { i, name: def.name, u: n.u, x: s.x + s.lx * off, z: s.z + s.lz * off, tx: s.tx, tz: s.tz, lx: s.lx, lz: s.lz, served: true };
+  for (const def of STAGES) {
+    const road = def.road ? W.branches[def.road].path : ring;
+    const n = road.nearest(def.at[0], def.at[1]);
+    const s = road.sample(n.u), yaw = yawOf(s.tx, s.tz), off = ROAD_HALF - LANE / 2;
+    // i and u are set along the route when it's chosen
+    const st = { i: -1, name: def.name, u: n.u, x: s.x + s.lx * off, z: s.z + s.lz * off, tx: s.tx, tz: s.tz, lx: s.lx, lz: s.lz, served: true };
     st.spot = (k) => {   // where the k-th waiting passenger stands on the pavement
-      const q = loop.sample(n.u - 4 + (k % 5) * 1.3);
+      const q = road.sample(n.u - 4 + (k % 5) * 1.3);
       const o = ROAD_HALF + 1.2 + Math.floor(k / 5) * 1.0;
       return { x: q.x + q.lx * o, z: q.z + q.lz * o, face: Math.atan2(-q.lx, -q.lz) };
     };
@@ -337,7 +406,7 @@ export function buildWorld(scene, phys) {
     scene.add(g);
     // name board facing traffic coming towards the stage
     const sign = new THREE.Group();
-    const q = loop.sample(n.u - 9);
+    const q = road.sample(n.u - 9);
     sign.position.set(q.x + q.lx * (ROAD_HALF + 0.6), 0.14, q.z + q.lz * (ROAD_HALF + 0.6));
     sign.rotation.y = yawOf(-q.tx, -q.tz);
     const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3), poleMat); sp.position.y = 1.5; sign.add(sp);
@@ -345,7 +414,7 @@ export function buildWorld(scene, phys) {
     board.position.set(0, 3.0, 0.06); sign.add(board);
     const board2 = board.clone(); board2.rotation.y = Math.PI; board2.position.z = -0.06; sign.add(board2);
     scene.add(sign);
-    // glowing stop box on the kerb lane
+    // glowing stop box on the kerb lane, shown for the stages on your route
     const zone = new THREE.Group();
     zone.position.set(st.x, 0.05, st.z); zone.rotation.y = yaw;
     const floorMat = new THREE.MeshBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -355,18 +424,22 @@ export function buildWorld(scene, phys) {
     const wall = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.4, 14), [wallMat, wallMat, hide, hide, wallMat, wallMat]);
     wall.position.y = 0.7; zone.add(wall);
     scene.add(zone);
-    st.glow = { floorMat, wallMat, state: 0 };
-    W.stages.push(st);
-    addBump(n.u - 32);
+    st.glow = { floorMat, wallMat, state: 0 }; st.zone = zone;
+    W.allStages.push(st);
+    addBump(road, n.u - 32);
     W.occ.push({ x: g.position.x, z: g.position.z, r: 5 });
-  });
-  for (const [x, z] of EXTRA_BUMPS) addBump(loop.nearest(x, z).u);
+  }
+  for (const [x, z] of EXTRA_BUMPS) addBump(ring, ring.nearest(x, z).u);
 
-  // street lamps on alternate sides, with a pool of light under each that shows at night
+  // street lamps on alternate sides of the main roads, with a pool of light under each that shows at night
   const lampSpots = [];
-  for (let k = 0, u = 8; u < loop.len - 8; k++, u += 30) {
-    if (W.junctions.some(j => Math.abs(loop.diff(u, j.u)) < 14) || W.stages.some(st => Math.abs(loop.diff(u, st.u)) < 12)) continue;
-    lampSpots.push([u, k % 2 ? 1 : -1]);
+  for (const r of W.roads) {
+    if (r.half !== ROAD_HALF) continue;
+    for (let k = 0, u = 8; u < r.path.len - 8; k++, u += 30) {
+      const s = r.path.sample(u), near = (o, d) => (o.x - s.x) ** 2 + (o.z - s.z) ** 2 < d * d;
+      if (W.junctions.some(j => near(j, 16)) || W.allStages.some(st => near(st, 13))) continue;
+      lampSpots.push([s, k % 2 ? 1 : -1]);
+    }
   }
   const lampHead = new THREE.MeshStandardMaterial({ color: '#fff6dd', emissive: '#ffd28a', emissiveIntensity: 0 });
   const lampPoleGeo = new THREE.CylinderGeometry(0.08, 0.11, 7.6, 6).translate(0, 3.8, 0);
@@ -380,8 +453,8 @@ export function buildWorld(scene, phys) {
   const lampParts = [[lampPoleGeo, poleMat], [armGeo, poleMat], [headGeo, lampHead], [new THREE.PlaneGeometry(13, 13).rotateX(-Math.PI / 2), poolMat]]
     .map(([g, m]) => new THREE.InstancedMesh(g, m, lampSpots.length));
   const tmpL = new THREE.Object3D();
-  lampSpots.forEach(([u, side], i) => {
-    const s = loop.sample(u), off = side * (ROAD_HALF + 0.7);
+  lampSpots.forEach(([s, side], i) => {
+    const off = side * (ROAD_HALF + 0.7);
     tmpL.position.set(s.x + s.lx * off, 0, s.z + s.lz * off);
     tmpL.rotation.set(0, Math.atan2(-s.lx * side, -s.lz * side), 0);   // arm reaches over the road
     tmpL.updateMatrix();
@@ -399,13 +472,9 @@ export function buildWorld(scene, phys) {
     lampHead.emissiveIntensity = night * 3;
     poolMat.opacity = night * 0.5;
     lampParts[3].visible = night > 0.02;
-    for (const m of [mainMat, crossMat]) { m.roughness = lerp(0.92, 0.3, wet); m.color.setScalar(1 - 0.4 * wet); }
+    for (const m of [mainMat, branchMat, crossMat]) { m.roughness = lerp(0.92, 0.3, wet); m.color.setScalar(1 - 0.4 * wet); }
     paveMat.color.setScalar(1 - 0.3 * wet);
   };
-
-  // speed limits: 50 in town, 80 out on Thika Road
-  W.limit = loop.p.map(p => (p.x < 330 ? 50 : 80));
-  W.limitAt = (u) => W.limit[Math.floor(loop.wrap(u) / loop.step) % loop.n];
 
   // landmarks first so buildings keep clear of them
   addLandmarks(scene, phys, W);
@@ -413,8 +482,72 @@ export function buildWorld(scene, phys) {
   addTrees(scene, phys, W);
   addHills(scene);
 
-  const startStage = W.stages[0];
+  const startStage = W.allStages[0];
   W.spawn = { x: startStage.x, z: startStage.z, yaw: Math.atan2(-startStage.tx, -startStage.tz) };
+
+  // ---------- routes ----------
+  // part of a road as an open path, for the traffic that isn't on your route. join: [start, end] run on
+  // across a junction onto the route, where cars swap between the two
+  const EXT = CORNER + 3;
+  const piece = (p, u0, u1, limit, join) => {
+    const pts = [];
+    for (let u = u0; u <= u1 + 0.01; u += STEP) { const s = p.sample(u); pts.push(V(s.x, s.z)); }
+    const q = new Path(pts, false);
+    q.limit = limit; q.wide = true; q.join = join; W.addStops(q);
+    return q;
+  };
+  function buildRoute(key) {
+    const R = ROUTES[key], b = W.branches[R.branch];
+    // roads that aren't on the route keep their own traffic, ending at the stop lines where they meet it
+    let path, side = W.roads.filter(r => r.path !== ring && r.path !== b?.path).map(r => r.path);
+    const turns = [];
+    if (!b) path = ring;
+    else {   // round the ring from where the branch rejoins it to where it leaves, then out along the branch
+      const { ja, jb, ua, ub } = b, bp = b.path, pts = [];
+      const run = (p, u0, u1) => { for (let u = u0; u < u1; u += STEP) { const s = p.sample(u); pts.push([s.x, s.z]); } };
+      const corner = (p, j, q) => {   // a curve across the junction box
+        for (let k = 0; k < 11; k++) {
+          const t = k / 11, a = (1 - t) ** 2, m = 2 * (1 - t) * t, c = t * t;
+          pts.push([a * p.x + m * j.x + c * q.x, a * p.z + m * j.z + c * q.z]);
+        }
+      };
+      const span = ring.wrap(ja.u - jb.u);
+      run(ring, jb.u + CORNER, jb.u + span - CORNER);
+      corner(ring.sample(ja.u - CORNER), ja, bp.sample(ua + CORNER));
+      run(bp, ua + CORNER, ub - CORNER);
+      corner(bp.sample(ub - CORNER), jb, ring.sample(jb.u + CORNER));
+      path = smooth(pts, true); path.wide = true;
+      W.addStops(path);
+      const rest = ring.wrap(jb.u - ja.u);
+      side.push(piece(ring, ja.u - EXT, ja.u + rest + EXT, 70, [true, true]),
+        piece(bp, 0, ua + EXT, 50, [false, true]), piece(bp, ub - EXT, bp.len, 50, [true, false]));
+      for (const [j, onto] of [[ja, R.name], [jb, 'Kencom']]) {
+        const n = path.nearest(j.x, j.z), a = path.sample(n.u - 25), c = path.sample(n.u + 25);
+        turns.push({ u: n.u, side: c.tx * a.lx + c.tz * a.lz > 0 ? 'left' : 'right', onto });
+      }
+    }
+    // 80 out on Thika Road, 50 everywhere else
+    const limit = path.p.map(p => (p.x >= 330 && ring.nearest(p.x, p.z).d < 3 ? 80 : 50));
+    // the stages beside it, in order from Kencom
+    const along = st => path.nearest(st.x, st.z);
+    const stages = W.allStages.filter(st => {
+      const n = along(st), s = path.sample(n.u);
+      return n.d < 7 && n.lat > 0 && s.tx * st.tx + s.tz * st.tz > 0.8;
+    });
+    const u0 = along(W.allStages[0]).u;
+    stages.sort((a, c) => path.wrap(along(a).u - u0) - path.wrap(along(c).u - u0));
+    return { key, ...R, path, side, turns, limit, stages };
+  }
+  const routes = {};
+  W.setRoute = (key) => {
+    if (!ROUTES[key]) key = 'thika';
+    const r = routes[key] || (routes[key] = buildRoute(key));
+    Object.assign(W, { route: r, loop: r.path, stages: r.stages, side: r.side });
+    r.stages.forEach((st, i) => Object.assign(st, { i, u: r.path.nearest(st.x, st.z).u, served: true, prevDu: undefined }));
+    for (const st of W.allStages) st.zone.visible = r.stages.includes(st);
+  };
+  W.limitAt = u => W.route.limit[Math.floor(W.loop.wrap(u) / W.loop.step) % W.loop.n];
+  W.setRoute('thika');
 
   const colors = { R: '#ff2a2a', Y: '#ffc21a', G: '#22ff66' }, dim = { R: '#3a0d0d', Y: '#3a300d', G: '#0d3a17' };
   W.update = (dt, time) => {
@@ -436,17 +569,13 @@ export function buildWorld(scene, phys) {
   return W;
 }
 
-function clearOfRoads(W, x, z, margin) {
-  const n = W.loop.nearest(x, z);
-  if (n.d < ROAD_HALF + PAVE + margin) return false;
-  for (const j of W.junctions) {   // side streets are straight lines through the junction
-    const dx = x - j.x, dz = z - j.z;
-    const along = dx * j.lx + dz * j.lz, side = Math.abs(dx * j.tx + dz * j.tz);
-    if (Math.abs(along) < CROSS_LEN + 4 && side < CROSS_HALF + PAVE + margin) return false;
-  }
+// far: keep at least this far from any road's centre too
+function clearOfRoads(W, x, z, margin, far = 0) {
+  for (const r of W.roads) if (r.path.nearest(x, z).d < Math.max(r.half + PAVE + margin, far)) return false;
   for (const o of W.occ) if ((o.x - x) ** 2 + (o.z - z) ** 2 < (o.r + margin) ** 2) return false;
   return true;
 }
+
 
 function addLandmarks(scene, phys, W) {
   // KICC tower by the city centre
@@ -470,7 +599,7 @@ function addLandmarks(scene, phys, W) {
 }
 
 function addBuildings(scene, phys, W) {
-  const loop = W.loop, tex = buildingTex();
+  const tex = buildingTex();
   const tints = ['#e2d9c6', '#c9ab8b', '#9fb6c9', '#e6d6a8', '#b8c1c9', '#d5a17e', '#f0ebe0', '#a8c3a0', '#c7b0d0'];
   const lit = windowsTex(), night = { emissiveMap: lit, emissive: '#ffffff', emissiveIntensity: 0 };
   const walls = tints.map(c => new THREE.MeshStandardMaterial({ map: tex, color: c, roughness: 0.85, ...night }));
@@ -486,42 +615,45 @@ function addBuildings(scene, phys, W) {
   };
   const tmp = new THREE.Object3D();
 
-  for (const side of [1, -1]) {
-    let u = rand(0, 8);
-    while (u < loop.len) {
-      const s0 = loop.sample(u), town = s0.x < 330;
-      const w = town ? rand(14, 26) : rand(8, 15), d = town ? rand(12, 22) : rand(8, 13);
-      const h = town ? rand(10, 46) : rand(3.5, 8.5);
-      const uc = u + w / 2;
-      u += w + (town ? rand(1, 4) : rand(3, 22));
-      if (!town && rand() < 0.25) continue;   // open plots along Thika Road
-      const s = loop.sample(uc);
-      const off = ROAD_HALF + PAVE + 1.2 + d / 2 + (town ? 0 : rand(0, 4));
-      const cx = s.x + s.lx * off * side, cz = s.z + s.lz * off * side, yaw = yawOf(s.tx, s.tz);
-      // keep every corner off the roads
-      const c = Math.cos(yaw), sn = Math.sin(yaw);
-      let ok = true;
-      for (const [a, b] of [[-d / 2, -w / 2], [d / 2, -w / 2], [-d / 2, w / 2], [d / 2, w / 2], [0, 0]]) {
-        if (!clearOfRoads(W, cx + a * c + b * sn, cz - a * sn + b * c, 0.8)) { ok = false; break; }
-      }
-      if (!ok) continue;
-      const geo = new THREE.BoxGeometry(d, h, w);
-      const uvA = geo.attributes.uv;
-      for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) {
-        const i = f * 4 + k;
-        if (f === 2 || f === 3) { uvA.setXY(i, 0.02, 0.02); continue; }   // roofs take the plain wall colour
-        const across = f < 2 ? w : d;
-        uvA.setXY(i, uvA.getX(i) * Math.max(1, Math.round(across / 4)), uvA.getY(i) * Math.max(1, Math.round(h / 3.4)));
-      }
-      tmp.position.set(cx, h / 2, cz); tmp.rotation.set(0, yaw, 0); tmp.scale.set(1, 1, 1);
-      batch(town && h > 28 && rand() < 0.5 ? glass : pick(walls), geo, tmp);
-      staticBox(phys, d / 2, h / 2, w / 2, cx, h / 2, cz, yaw);
-      W.occ.push({ x: cx, z: cz, r: Math.max(w, d) / 2 });
-      if (!town && rand() < 0.75) {   // painted shop sign facing the road
-        const sw = Math.min(w * 0.8, 6), nx = -s.lx * side, nz = -s.lz * side;
-        tmp.position.set(cx + nx * (d / 2 + 0.03), Math.min(h - 0.6, 2.9), cz + nz * (d / 2 + 0.03));
-        tmp.rotation.set(0, Math.atan2(nx, nz), 0); tmp.scale.set(sw, sw / 5.3, 1);
-        batch(pick(signs), new THREE.PlaneGeometry(1, 1), tmp);
+  for (const road of W.roads) {
+    if (!road.style) continue;
+    const path = road.path;
+    for (const side of [1, -1]) {
+      let u = rand(0, 8);
+      while (u < path.len) {
+        const S = STYLES[road.style(path.sample(u))];
+        const w = rand(...S.w), d = rand(...S.d), h = rand(...S.h);
+        const uc = u + w / 2;
+        u += w + rand(...S.gap);
+        if (rand() < S.open) continue;   // open plots along Thika Road
+        const s = path.sample(uc);
+        const off = ROAD_HALF + PAVE + 1.2 + d / 2 + rand(0, S.back);
+        const cx = s.x + s.lx * off * side, cz = s.z + s.lz * off * side, yaw = yawOf(s.tx, s.tz);
+        // keep every corner off the roads
+        const c = Math.cos(yaw), sn = Math.sin(yaw);
+        let ok = true;
+        for (const [a, b] of [[-d / 2, -w / 2], [d / 2, -w / 2], [-d / 2, w / 2], [d / 2, w / 2], [0, 0]]) {
+          if (!clearOfRoads(W, cx + a * c + b * sn, cz - a * sn + b * c, 0.8)) { ok = false; break; }
+        }
+        if (!ok) continue;
+        const geo = new THREE.BoxGeometry(d, h, w);
+        const uvA = geo.attributes.uv;
+        for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) {
+          const i = f * 4 + k;
+          if (f === 2 || f === 3) { uvA.setXY(i, 0.02, 0.02); continue; }   // roofs take the plain wall colour
+          const across = f < 2 ? w : d;
+          uvA.setXY(i, uvA.getX(i) * Math.max(1, Math.round(across / 4)), uvA.getY(i) * Math.max(1, Math.round(h / 3.4)));
+        }
+        tmp.position.set(cx, h / 2, cz); tmp.rotation.set(0, yaw, 0); tmp.scale.set(1, 1, 1);
+        batch(h > 28 && rand() < S.glass ? glass : pick(walls), geo, tmp);
+        staticBox(phys, d / 2, h / 2, w / 2, cx, h / 2, cz, yaw);
+        W.occ.push({ x: cx, z: cz, r: Math.max(w, d) / 2 });
+        if (rand() < S.sign) {   // painted shop sign facing the road
+          const sw = Math.min(w * 0.8, 6), nx = -s.lx * side, nz = -s.lz * side;
+          tmp.position.set(cx + nx * (d / 2 + 0.03), Math.min(h - 0.6, 2.9), cz + nz * (d / 2 + 0.03));
+          tmp.rotation.set(0, Math.atan2(nx, nz), 0); tmp.scale.set(sw, sw / 5.3, 1);
+          batch(pick(signs), new THREE.PlaneGeometry(1, 1), tmp);
+        }
       }
     }
   }
@@ -534,19 +666,21 @@ function addBuildings(scene, phys, W) {
 
 function addTrees(scene, phys, W) {
   const spots = [];
-  const loop = W.loop;
-  for (const side of [1, -1]) {   // roadside trees out of town
-    for (let u = rand(0, 20); u < loop.len; u += rand(14, 30)) {
-      const s = loop.sample(u);
-      if (s.x < 330) continue;
-      const off = ROAD_HALF + PAVE + rand(1.5, 4);
-      const x = s.x + s.lx * off * side, z = s.z + s.lz * off * side;
-      if (clearOfRoads(W, x, z, 0.5)) { spots.push([x, z, true]); W.occ.push({ x, z, r: 1.5 }); }
+  for (const road of W.roads) {   // roadside trees out of town
+    if (!road.style) continue;
+    for (const side of [1, -1]) {
+      for (let u = rand(0, 20); u < road.path.len; u += rand(14, 30)) {
+        const s = road.path.sample(u);
+        if (road.style(s) !== 'out') continue;
+        const off = ROAD_HALF + PAVE + rand(1.5, 4);
+        const x = s.x + s.lx * off * side, z = s.z + s.lz * off * side;
+        if (clearOfRoads(W, x, z, 0.5)) { spots.push([x, z, true]); W.occ.push({ x, z, r: 1.5 }); }
+      }
     }
   }
-  for (let k = 0; k < 900; k++) {   // scattered bush and gardens
-    const x = rand(-450, 1550), z = rand(-900, 650);
-    if (W.loop.nearest(x, z).d > 45 && clearOfRoads(W, x, z, 6)) spots.push([x, z, false]);
+  for (let k = 0; k < 1100; k++) {   // scattered bush and gardens
+    const x = rand(-950, 1550), z = rand(-900, 650);
+    if (clearOfRoads(W, x, z, 6, 45)) spots.push([x, z, false]);
   }
   const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3, 6).translate(0, 1.5, 0);
   const crownGeo = new THREE.IcosahedronGeometry(2.4, 0).translate(0, 4.4, 0);
@@ -567,9 +701,9 @@ function addTrees(scene, phys, W) {
 }
 
 function addHills(scene) {
-  // Ngong Hills on the south-west horizon
+  // Ngong Hills on the south-west horizon, beyond Westlands
   const mat = new THREE.MeshStandardMaterial({ color: '#6f8f86', flatShading: true, fog: false, roughness: 1 });
-  [[-900, 700, 420, 150], [-1150, 450, 380, 190], [-1250, 150, 420, 160], [-1200, -150, 300, 120], [1900, -1200, 700, 110], [600, -1700, 600, 90]].forEach(([x, z, r, h]) => {
+  [[-1300, 800, 420, 150], [-1550, 450, 380, 190], [-1650, 100, 420, 160], [-1550, -300, 300, 120], [1900, -1200, 700, 110], [600, -1700, 600, 90]].forEach(([x, z, r, h]) => {
     const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), mat);
     m.scale.set(r, h, r * 0.7); m.position.set(x, -h * 0.15, z);
     scene.add(m);

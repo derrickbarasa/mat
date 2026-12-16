@@ -72,12 +72,17 @@ export class Hud {
     g.fillStyle = 'rgba(16,22,18,0.82)'; g.fillRect(0, 0, W, W);
     g.translate(c, c + 28); g.rotate(s.yaw); g.scale(k, k); g.translate(-s.x, -s.z);   // heading-up, like a GPS
     g.lineCap = g.lineJoin = 'round';
+    const line = (p) => {
+      g.beginPath();
+      for (let i = 0; i < p.n; i += 3) { const q = p.p[i]; i ? g.lineTo(q.x, q.z) : g.moveTo(q.x, q.z); }
+      const e = p.p[p.n - 1]; g.lineTo(e.x, e.z);
+      if (p.closed) g.closePath();
+      g.stroke();
+    };
     g.strokeStyle = '#5b6470'; g.lineWidth = 9 / k * 0.45;
-    for (const p of this.world.cross) { g.beginPath(); g.moveTo(p.p[0].x, p.p[0].z); g.lineTo(p.p[p.n - 1].x, p.p[p.n - 1].z); g.stroke(); }
+    for (const r of this.world.roads) line(r.path);   // every road, then your route bright over them
     g.strokeStyle = '#c9ced6'; g.lineWidth = 14 / k * 0.5;
-    g.beginPath();
-    for (let i = 0; i <= loop.n; i += 3) { const p = loop.p[i % loop.n]; i ? g.lineTo(p.x, p.z) : g.moveTo(p.x, p.z); }
-    g.closePath(); g.stroke();
+    line(loop);
     for (const j of this.world.junctions) {
       g.fillStyle = { R: '#ff3b3b', Y: '#ffc21a', G: '#3dff7a' }[j.state('main')];
       g.beginPath(); g.arc(j.x, j.z, 5 / k, 0, 7); g.fill();

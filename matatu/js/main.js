@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildWorld, ROAD_HALF, LANE, STOP_MAIN } from './world.js';
+import { buildWorld, ROAD_HALF, LANE, ROUTES } from './world.js';
 import { BusPhysics, BUS, IDLE } from './busPhysics.js';
 import { BusVisuals, LIVERIES, EYE } from './busVisuals.js';
 import { Traffic } from './traffic.js';
@@ -10,7 +10,7 @@ import { Passengers } from './passengers.js';
 import { GameAudio } from './audio.js';
 import { Controls } from './controls.js';
 import { Hud } from './hud.js';
-import { Shift, SHIFT, SHIFTS, clockText } from './shift.js';
+import { Shift, SHIFTS, clockText } from './shift.js';
 import { Atmosphere, rainPlan, rainAt } from './sky.js';
 import { UPGRADES, stockGarage, effects } from './garage.js';
 import { clamp, damp, wrapAngle, ksh } from './util.js';
@@ -40,13 +40,15 @@ phys.broadphase = new CANNON.SAPBroadphase(phys);
 phys.defaultContactMaterial.friction = 0.2;
 phys.defaultContactMaterial.restitution = 0.05;
 
+const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch { return {}; } })();
 const world = buildWorld(scene, phys);
+world.setRoute(saved.route);
 const bus = new BusPhysics(phys, world.spawn);
 const look = new BusVisuals(scene, renderer);
 const audio = new GameAudio();
 const input = new Controls();
 const hud = new Hud(world);
-const traffic = new Traffic(scene, phys, world, {
+const trafficHooks = {
   honk: d => audio.beep(d),
   // rivals only load people while you're driving, and a makanga keeps them for you as you pull in
   rivalBoard(car, i) {
@@ -65,7 +67,8 @@ const traffic = new Traffic(scene, phys, world, {
       hud.say(`The ${car.rival.name} matatu took ${n} passenger${n > 1 ? 's' : ''} at ${world.stages[i].name}`, 'warn');
     }
   },
-});
+};
+let traffic = new Traffic(scene, phys, world, trafficHooks);
 const pax = new Passengers(scene, world, {
   pay(fare, msg, comfort) {
     const amount = Math.round((fare * (1 + 0.3 * G.wet)) / 10) * 10;   // fares go up when it rains
@@ -77,9 +80,15 @@ const pax = new Passengers(scene, world, {
   boarded(dest) { hud.say(`Passenger to ${dest} boarded`, 'dim'); },
 });
 
-const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch { return {}; } })();
-function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cash: G.cash, day: shift.day, shift: shift.kind, garage, livery: look.liveryKey === 'custom' ? 'nganya' : look.liveryKey, auto: bus.auto })); } catch { /* private mode */ } }
+function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cash: G.cash, day: shift.day, shift: shift.kind, route: world.route.key, garage, livery: look.liveryKey === 'custom' ? 'nganya' : look.liveryKey, auto: bus.auto })); } catch { /* private mode */ } }
 const shift = new Shift(world.loop, Number.isFinite(saved.day) ? saved.day : 1, saved.shift);
+// passengers and the timetable follow the route
+function routeRules() {
+  const R = world.route;
+  pax.crowd = R.crowd; pax.fare = R.fare; pax.reset();
+  shift.loop = world.loop; shift.loops = R.loops; shift.reset(shift.day);
+}
+routeRules();
 const garage = { ...stockGarage(), ...saved.garage };
 let fx;
 function applyGarage() {
@@ -103,8 +112,16 @@ const G = {
   near: null, overT: 0, fineCD: 0, harshCD: 0, hitCD: 0, prevSpeed: 0, accF: 0, flipT: 0, impacts: [],
   lookYaw: 0, lookPitch: 0, dragging: false, chaseDist: 14, chaseYaw: world.spawn.yaw,
   trans: 1, from: null, orbitOff: new THREE.Vector3(12, 6, 14), docked: -1, next: world.stages[1],
-  rainPlan: null, wet: 0, rush: 0, darkT: 0, was: {}, called: -1, outshout: -1, rivalAhead: null,
+  rainPlan: null, wet: 0, rush: 0, darkT: 0, was: {}, called: -1, outshout: -1, rivalAhead: null, lostT: 0,
 };
+
+// a new route before the day starts: its roads, stages, traffic and timetable
+function setRoute(key) {
+  world.setRoute(key);
+  traffic.dispose(); traffic = new Traffic(scene, phys, world, trafficHooks);
+  routeRules();
+  Object.assign(G, { near: null, next: world.stages[1], called: -1, outshout: -1, rivalAhead: null, lostT: 0 });
+}
 const planDay = () => { G.rainPlan = rainPlan(shift.day, shift.start, shift.due); };
 planDay();
 
@@ -223,7 +240,7 @@ function drive(dt) {
   // the timetable
   const wasLate = shift.late;
   if (shift.update(dt, G.near.u, bus.gas, bus.rpm, fx.fuel * BUS.fuel)) {
-    hud.say(shift.lastLoop ? `Loop ${shift.loopsDone} done at ${clockText(shift.clock)}. Sign off at ${world.stages[0].name}` : `Loop ${shift.loopsDone} of ${SHIFT.loops} done at ${clockText(shift.clock)}`, 'good');
+    hud.say(shift.lastLoop ? `Loop ${shift.loopsDone} done at ${clockText(shift.clock)}. Sign off at ${world.stages[0].name}` : `Loop ${shift.loopsDone} of ${shift.loops} done at ${clockText(shift.clock)}`, 'good');
   }
   if (shift.late && !wasLate) hud.say(`It's ${clockText(shift.due)}. You're late, so no on-time bonus today`, 'bad');
 
@@ -242,14 +259,14 @@ function drive(dt) {
   if (onRoad && Math.abs(kmh) > limit + 8) G.overT += dt; else G.overT = Math.max(0, G.overT - dt);
   if (G.overT > 2.5 && G.fineCD <= 0) { fine(500, `speeding, ${Math.round(Math.abs(kmh))} in a ${limit} zone`); G.fineCD = 20; G.overT = 0; }
 
-  // red lights, judged at the front bumper
+  // red lights on the route, judged at the front bumper crossing the stop line
   const fn = loop.nearest(p.x + f.x * 4.6, p.z + f.z * 4.6, G.near.i, 12);
   const t = loop.t[fn.i], along = f.x * t.x + f.z * t.z;
-  for (const j of world.junctions) {
-    const du = loop.diff(fn.u, j.u), prev = j.prevDu;
-    j.prevDu = du;
-    if (prev === undefined || Math.abs(du - prev) > 5 || Math.abs(fn.lat) > ROAD_HALF + 1 || j.state('main') !== 'R') continue;
-    if ((fn.lat > 0 && along > 0.5 && prev < -STOP_MAIN && du >= -STOP_MAIN) || (fn.lat < 0 && along < -0.5 && prev > STOP_MAIN && du <= STOP_MAIN)) fine(1000, 'ran a red light');
+  for (const sl of loop.stops) {
+    const du = loop.diff(fn.u, sl.u) * sl.dir, prev = sl.prevDu;
+    sl.prevDu = du;
+    if (prev === undefined || Math.abs(du - prev) > 5 || Math.abs(fn.lat) > ROAD_HALF + 1 || sl.j.state(sl.group) !== 'R') continue;
+    if (fn.lat * sl.dir > 0 && along * sl.dir > 0.5 && prev < 0 && du >= 0) fine(1000, 'ran a red light');
   }
 
   // crashes
@@ -308,11 +325,15 @@ function drive(dt) {
     G.called = G.next.i;
     if (G.next.i !== G.outshout) G.outshout = -1;
     const off = pax.alightingAt(G.next.i), name = G.next.name;
-    if (fx.makanga && (off || free)) hud.say(off ? `Makanga: “${name}! Shukisha ${off} ${name}!”` : `Makanga: “Kencom, Githurai! ${free > 9 ? 'Kumi kumi! ' : ''}Panda tuende!”`, 'dim');
+    if (fx.makanga && (off || free)) hud.say(off ? `Makanga: “${name}! Shukisha ${off} ${name}!”` : `Makanga: “${world.route.call} ${free > 9 ? 'Kumi kumi! ' : ''}Panda tuende!”`, 'dim');
   }
   // a rival between you and the next stage, racing you for its passengers
   G.rivalAhead = traffic.rivals.find(c => { const d = loop.diff(c.u, G.near.u); return c.dwell < 0 && d > 5 && d < Math.min(250, G.nextDist - 3); }) || null;
   const rivalLoading = traffic.rivals.some(c => c.dwell >= 0 && c.stage === G.next.i);
+  // where the route turns at the lights, and wandering off it
+  let turn = null;
+  for (const tn of world.route.turns) { const d = loop.diff(tn.u, G.near.u); if (d > 12 && d < 170) turn = tn; }
+  G.lostT = G.near.d > ROAD_HALF + 10 ? G.lostT + dt : 0;
 
   look.doorPoint(tmpV);
   const tout = fx.makanga && docked >= 0 && G.door > 0.95 && free > 0 && !(shift.lastLoop && docked === 0);
@@ -325,6 +346,7 @@ function drive(dt) {
 
   let hint = '';
   if (G.flipT > 1.5) hint = 'Press R to call the recovery truck';
+  else if (G.lostT > 2) hint = `You're off route ${world.route.no}. Turn back to the bright road on the map`;
   else if (shift.lastLoop && docked === 0 && G.door > 0.95) hint = 'Signing off…';
   else if (shift.lastLoop && docked === 0) hint = 'Open the doors (F) to sign off';
   else if (docked >= 0 && G.door < 0.05) hint = 'Press F to open the doors';
@@ -336,6 +358,7 @@ function drive(dt) {
   else if (inZone >= 0) hint = 'Stop inside the box';
   else if (G.darkT > 3) hint = 'Headlights on (L) before the kanjo sees you';
   else if (bus.gear === -1 && bus.auto) hint = 'Reverse. Tap W from a stop to drive forward';
+  else if (turn) hint = `Turn ${turn.side} at the lights for ${turn.onto}`;
   else if (rivalLoading && G.nextDist < 200) hint = `A rival is loading at ${G.next.name}. Wait behind it, or pass and take the next stage`;
   else if (G.rivalAhead && G.nextDist > 40) hint = `The ${G.rivalAhead.rival.name} matatu is racing you to ${G.next.name}`;
   else if (G.nextDist < 120 && G.nextDist > 15) hint = `${G.next.name} stage ahead. Slow down`;
@@ -343,7 +366,7 @@ function drive(dt) {
   hud.update(dt, {
     cash: G.cash, pax: pax.count,
     cond: [G.rush > 0.5 && 'Rush hour', G.wet > 0.15 && 'Rain', atmos.night > 0.6 && 'Night'].filter(Boolean).join(', ') || 'Clear',
-    shift: { clock: clockText(shift.clock), due: clockText(shift.due), late: shift.late, loop: Math.min(shift.loopsDone + 1, SHIFT.loops), loops: SHIFT.loops, fares: shift.fares, target: shift.target, fuel: shift.fuelCost }, capacity: BUS.capacity, comfort: pax.comfort(),
+    shift: { clock: clockText(shift.clock), due: clockText(shift.due), late: shift.late, loop: Math.min(shift.loopsDone + 1, shift.loops), loops: shift.loops, fares: shift.fares, target: shift.target, fuel: shift.fuelCost }, capacity: BUS.capacity, comfort: pax.comfort(),
     next: { i: G.next.i, name: G.next.name, dist: G.nextDist, off: pax.alightingAt(G.next.i), waiting: pax.waitingAt(G.next.i), rival: rivalLoading },
     rivals: traffic.rivals,
     kmh, gear: bus.gear, auto: bus.auto, rpm: bus.rpm, indL: G.ind === -1 || G.ind === 2, indR: G.ind === 1 || G.ind === 2, blinkOn: G.blinkOn,
@@ -426,17 +449,17 @@ canvas.addEventListener('wheel', (e) => { if (G.cam === 0) G.chaseDist = clamp(G
 // ---------- menus ----------
 const $ = id => document.getElementById(id);
 const menu = $('menu');
-const timetable = () => `${SHIFTS[shift.kind].name} shift from ${clockText(shift.start)}: drive ${SHIFT.loops} loops and sign off at Kencom by ${clockText(shift.due)}. The owner's target is ${ksh(shift.target)}, and you pay for your fuel.`;
+const timetable = () => `${SHIFTS[shift.kind].name} shift from ${clockText(shift.start)}: drive ${shift.loops} loops and sign off at Kencom by ${clockText(shift.due)}. The owner's target is ${ksh(shift.target)}, and you pay for your fuel.`;
 const forecast = () => !G.rainPlan ? 'Forecast: dry.'
   : G.rainPlan.from <= shift.start ? 'Forecast: raining when you set off.' : `Forecast: rain from about ${clockText(Math.round(G.rainPlan.from / 10) * 10)}.`;
 function openMenu(kind) {
   G.mode = kind === 'pause' ? 'pause' : 'title';
   $('btnGo').textContent = kind === 'pause' ? 'Resume' : `Start day ${shift.day}`;
   $('menuSub').textContent = kind === 'pause'
-    ? `Paused at ${clockText(shift.clock)}, loop ${Math.min(shift.loopsDone + 1, SHIFT.loops)} of ${SHIFT.loops}. Fares so far ${ksh(shift.fares)}. Wallet ${ksh(G.cash)}.`
-    : `Route 45, Kencom ⇄ Githurai. ${timetable()} ${forecast()} Wallet ${ksh(G.cash)}.`;
-  $('shiftPick').hidden = kind === 'pause';
-  $('optShift').value = shift.kind;
+    ? `Paused at ${clockText(shift.clock)}, loop ${Math.min(shift.loopsDone + 1, shift.loops)} of ${shift.loops}. Fares so far ${ksh(shift.fares)}. Wallet ${ksh(G.cash)}.`
+    : `Route ${world.route.no}, ${world.route.ends}. ${world.route.about} ${timetable()} ${forecast()} Wallet ${ksh(G.cash)}.`;
+  $('shiftPick').hidden = $('routePick').hidden = kind === 'pause';
+  $('optShift').value = shift.kind; $('optRoute').value = world.route.key;
   buildUpgrades();
   menu.hidden = false; $('hud').hidden = true; $('touch').hidden = true;
   audio.horn(false);
@@ -476,6 +499,8 @@ $('btnNext').addEventListener('click', () => { $('summary').hidden = true; openM
 $('optShift').addEventListener('change', (e) => {   // only offered before the day starts
   shift.kind = e.target.value; shift.reset(shift.day); planDay(); store(); openMenu('title');
 });
+for (const [key, R] of Object.entries(ROUTES)) $('optRoute').add(new Option(`${R.no} ${R.name}, ${R.ends}`, key));
+$('optRoute').addEventListener('change', (e) => { setRoute(e.target.value); planDay(); store(); openMenu('title'); });
 
 // ---------- garage upgrades ----------
 const up = $('upgrades');
@@ -592,7 +617,8 @@ document.body.classList.add('ready');
 window.__simReady = true;
 // handy from the console; tick() runs the game without waiting for frames
 window.__sim = {
-  G, shift, garage, atmos, bus, world, pax, traffic, look, input, camera, renderer, scene,
+  G, shift, garage, atmos, bus, world, pax, look, input, camera, renderer, scene, setRoute,
+  get traffic() { return traffic; },
   tick(seconds, controls = {}) {
     const c = { ...NO_INPUT, ...controls };
     for (let t = 0; t < seconds; t += FIX) { fixedStep(c); world.update(FIX, G.time); G.time += FIX; drive(FIX); }

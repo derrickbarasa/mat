@@ -36,11 +36,21 @@ export function makePerson() {
 export class Passengers {
   constructor(scene, world, hooks) {
     this.scene = scene; this.world = world; this.hooks = hooks;
-    this.people = []; this.onboard = []; this.timer = 0;
+    this.people = []; this.onboard = [];
     this.rush = 1;   // more people about in rush hour
+    this.crowd = 1;  // and on busier routes
+    this.fare = 1;   // what the route's passengers pay, against Thika Road
     this.quick = 1;  // below 1 with a makanga hurrying people on and off
-    this.spawnT = world.stages.map(() => rand(2, 8));
-    world.stages.forEach((st, i) => { for (let k = 0, n = i === 0 ? 6 : 2 + Math.floor(rand(0, 5)); k < n; k++) this.spawn(i); });
+    this.reset();
+  }
+
+  // an empty bus and fresh crowds at the stages of the current route
+  reset() {
+    for (const p of this.people) this.scene.remove(p.mesh);
+    this.people = []; this.onboard = []; this.timer = 0;
+    const st = this.world.stages;
+    this.spawnT = st.map(() => rand(2, 8));
+    st.forEach((s, i) => { for (let k = 0, n = Math.round((i === 0 ? 6 : 2 + Math.floor(rand(0, 5))) * this.crowd); k < n; k++) this.spawn(i); });
   }
 
   get count() { return this.onboard.length; }
@@ -78,7 +88,7 @@ export class Passengers {
   alight(si, door) {
     const k = this.onboard.findIndex(p => p.dest === si);
     const p = this.onboard.splice(k, 1)[0];
-    const fare = 40 + 30 * p.hops;
+    const fare = (40 + 30 * p.hops) * this.fare;
     const pay = Math.round((fare * (0.4 + (0.6 * p.comfort) / 100)) / 10) * 10;
     const st = this.world.stages[si];
     const mesh = makePerson();
@@ -103,8 +113,9 @@ export class Passengers {
       this.spawnT[i] = t - dt;
       if (this.spawnT[i] > 0) return;
       const touting = ctx.tout && i === ctx.docked;
-      this.spawnT[i] = touting ? rand(3, 6) : rand(6, 15) * 33 / BUS.capacity / this.rush;
-      if (this.waitingAt(i) < maxWaiting(this.rush) && (i !== ctx.docked || touting)) this.spawn(i, touting);
+      const busy = this.rush * this.crowd;
+      this.spawnT[i] = touting ? rand(3, 6) : rand(6, 15) * 33 / BUS.capacity / busy;
+      if (this.waitingAt(i) < maxWaiting(busy) && (i !== ctx.docked || touting)) this.spawn(i, touting);
     });
 
     if (ctx.docked >= 0 && ctx.doorOpen) {
