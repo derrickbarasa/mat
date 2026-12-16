@@ -44,7 +44,7 @@ export class Hud {
     this.set('fuel', ksh(sh.fuel));
     this.set('nextName', s.next.name);
     this.set('nextDist', s.next.dist < 15 ? 'here' : Math.round(s.next.dist / 10) * 10 + ' m');
-    this.set('nextInfo', `${s.next.off} off · ${s.next.waiting} waiting`);
+    this.set('nextInfo', `${s.next.off} off · ${s.next.waiting} waiting${s.next.rival ? ' · rival loading' : ''}`);
     this.set('kmh', String(Math.round(Math.abs(s.kmh))));
     this.set('gear', s.gear === -1 ? 'R' : s.gear === 0 ? 'N' : (s.auto ? 'D' : '') + s.gear);
     this.set('gearMode', s.auto ? 'AUTO' : 'MANUAL');
@@ -87,6 +87,10 @@ export class Hud {
       g.fillStyle = next ? '#3dff7a' : '#22d3ee';
       g.beginPath(); g.arc(st.x, st.z, (next ? 8 : 5) / k, 0, 7); g.fill();
       if (next) { g.strokeStyle = '#3dff7a'; g.lineWidth = 2 / k; g.beginPath(); g.arc(st.x, st.z, 14 / k, 0, 7); g.stroke(); }
+    }
+    for (const r of s.rivals) {   // rival matatus in their colours
+      g.fillStyle = r.rival.band; g.strokeStyle = '#000'; g.lineWidth = 1.5 / k;
+      g.beginPath(); g.arc(r.x, r.z, 6 / k, 0, 7); g.fill(); g.stroke();
     }
     g.restore();
     // the bus, always pointing up

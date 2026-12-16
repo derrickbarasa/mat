@@ -46,7 +46,26 @@ const look = new BusVisuals(scene, renderer);
 const audio = new GameAudio();
 const input = new Controls();
 const hud = new Hud(world);
-const traffic = new Traffic(scene, phys, world, { honk: d => audio.beep(d) });
+const traffic = new Traffic(scene, phys, world, {
+  honk: d => audio.beep(d),
+  // rivals only load people while you're driving, and a makanga keeps them for you as you pull in
+  rivalBoard(car, i) {
+    if (G.mode !== 'drive') return false;
+    const st = world.stages[i], p = bus.body.position;
+    if (fx.makanga && (p.x - st.x) ** 2 + (p.z - st.z) ** 2 < 45 ** 2) {
+      if (G.outshout !== i) { G.outshout = i; hud.say(`Your makanga calls them off the ${car.rival.name} matatu: “Hii ndio inaenda! Wait for us!”`, 'good'); }
+      return false;
+    }
+    return pax.toRival(i, car);
+  },
+  waiting: i => G.outshout !== i && pax.people.some(q => q.stage === i && q.state === 'wait'),
+  rivalLeft(car, i, n) {
+    const p = bus.body.position;
+    if (n && G.mode === 'drive' && (car.x - p.x) ** 2 + (car.z - p.z) ** 2 < 300 ** 2) {
+      hud.say(`The ${car.rival.name} matatu took ${n} passenger${n > 1 ? 's' : ''} at ${world.stages[i].name}`, 'warn');
+    }
+  },
+});
 const pax = new Passengers(scene, world, {
   pay(fare, msg, comfort) {
     const amount = Math.round((fare * (1 + 0.3 * G.wet)) / 10) * 10;   // fares go up when it rains
@@ -71,7 +90,8 @@ function applyGarage() {
     traffic.clearArea({ x: p.x, z: p.z, fx: f.x, fz: f.z, front: BUS.front, rear: BUS.rear });
   }
   bus.torqueMul = fx.torque * BUS.torque; bus.brakeMul = fx.brake * BUS.brake;
-  shift.target = BUS.target;
+  shift.target = BUS.target; shift.wage = fx.wage;
+  look.setMakanga(fx.makanga); pax.quick = fx.makanga ? 0.6 : 1;
 }
 applyGarage();
 if (LIVERIES[saved.livery]) look.setLivery(saved.livery);
@@ -83,7 +103,7 @@ const G = {
   near: null, overT: 0, fineCD: 0, harshCD: 0, hitCD: 0, prevSpeed: 0, accF: 0, flipT: 0, impacts: [],
   lookYaw: 0, lookPitch: 0, dragging: false, chaseDist: 14, chaseYaw: world.spawn.yaw,
   trans: 1, from: null, orbitOff: new THREE.Vector3(12, 6, 14), docked: -1, next: world.stages[1],
-  rainPlan: null, wet: 0, rush: 0, darkT: 0, was: {},
+  rainPlan: null, wet: 0, rush: 0, darkT: 0, was: {}, called: -1, outshout: -1, rivalAhead: null,
 };
 const planDay = () => { G.rainPlan = rainPlan(shift.day, shift.start, shift.due); };
 planDay();
@@ -282,8 +302,21 @@ function drive(dt) {
   }
   G.nextDist = Math.max(0, best);
 
+  // the makanga calls out the next stop: who's getting off, or the route to the people waiting
+  const free = BUS.capacity - pax.count;
+  if (G.next.i !== G.called && G.nextDist < 150 && G.nextDist > 20) {
+    G.called = G.next.i;
+    if (G.next.i !== G.outshout) G.outshout = -1;
+    const off = pax.alightingAt(G.next.i), name = G.next.name;
+    if (fx.makanga && (off || free)) hud.say(off ? `Makanga: “${name}! Shukisha ${off} ${name}!”` : `Makanga: “Kencom, Githurai! ${free > 9 ? 'Kumi kumi! ' : ''}Panda tuende!”`, 'dim');
+  }
+  // a rival between you and the next stage, racing you for its passengers
+  G.rivalAhead = traffic.rivals.find(c => { const d = loop.diff(c.u, G.near.u); return c.dwell < 0 && d > 5 && d < Math.min(250, G.nextDist - 3); }) || null;
+  const rivalLoading = traffic.rivals.some(c => c.dwell >= 0 && c.stage === G.next.i);
+
   look.doorPoint(tmpV);
-  pax.update(dt, { docked, doorOpen: G.door > 0.95, door: { x: tmpV.x, z: tmpV.z }, camX: camera.position.x, camZ: camera.position.z });
+  const tout = fx.makanga && docked >= 0 && G.door > 0.95 && free > 0 && !(shift.lastLoop && docked === 0);
+  pax.update(dt, { docked, doorOpen: G.door > 0.95, door: { x: tmpV.x, z: tmpV.z }, camX: camera.position.x, camZ: camera.position.z, tout });
   look.setRiders(pax.count);
 
   // rolled over?
@@ -297,18 +330,22 @@ function drive(dt) {
   else if (docked >= 0 && G.door < 0.05) hint = 'Press F to open the doors';
   else if (docked >= 0 && G.door > 0.95) {
     const off = pax.alightingAt(docked), wait = pax.waitingAt(docked);
-    hint = off ? `${off} getting off…` : wait && pax.count < BUS.capacity ? `Boarding… ${wait} waiting` : 'All aboard. Close the doors (F) and go';
+    hint = off ? `${off} getting off…` : wait && pax.count < BUS.capacity ? `Boarding… ${wait} waiting`
+      : tout ? 'Your makanga is calling people over. Wait for more, or close the doors (F) and go' : 'All aboard. Close the doors (F) and go';
   } else if (G.door > 0.05 && G.doorTarget === 1) hint = 'Close the doors (F) to drive';
   else if (inZone >= 0) hint = 'Stop inside the box';
   else if (G.darkT > 3) hint = 'Headlights on (L) before the kanjo sees you';
   else if (bus.gear === -1 && bus.auto) hint = 'Reverse. Tap W from a stop to drive forward';
+  else if (rivalLoading && G.nextDist < 200) hint = `A rival is loading at ${G.next.name}. Wait behind it, or pass and take the next stage`;
+  else if (G.rivalAhead && G.nextDist > 40) hint = `The ${G.rivalAhead.rival.name} matatu is racing you to ${G.next.name}`;
   else if (G.nextDist < 120 && G.nextDist > 15) hint = `${G.next.name} stage ahead. Slow down`;
 
   hud.update(dt, {
     cash: G.cash, pax: pax.count,
     cond: [G.rush > 0.5 && 'Rush hour', G.wet > 0.15 && 'Rain', atmos.night > 0.6 && 'Night'].filter(Boolean).join(', ') || 'Clear',
     shift: { clock: clockText(shift.clock), due: clockText(shift.due), late: shift.late, loop: Math.min(shift.loopsDone + 1, SHIFT.loops), loops: SHIFT.loops, fares: shift.fares, target: shift.target, fuel: shift.fuelCost }, capacity: BUS.capacity, comfort: pax.comfort(),
-    next: { i: G.next.i, name: G.next.name, dist: G.nextDist, off: pax.alightingAt(G.next.i), waiting: pax.waitingAt(G.next.i) },
+    next: { i: G.next.i, name: G.next.name, dist: G.nextDist, off: pax.alightingAt(G.next.i), waiting: pax.waitingAt(G.next.i), rival: rivalLoading },
+    rivals: traffic.rivals,
     kmh, gear: bus.gear, auto: bus.auto, rpm: bus.rpm, indL: G.ind === -1 || G.ind === 2, indR: G.ind === 1 || G.ind === 2, blinkOn: G.blinkOn,
     door: G.door, handbrake: s.handbrake, lights: G.lights, limit, over: Math.abs(kmh) > limit + 3, hint,
     x: p.x, z: p.z, yaw: Math.atan2(-f.x, -f.z),
@@ -407,7 +444,7 @@ function openMenu(kind) {
 }
 function closeMenu() {
   audio.start();
-  if (G.mode === 'title') { G.trans = 0; G.from = { pos: camera.position.clone(), quat: camera.quaternion.clone() }; hud.camera(CAMS[G.cam]); }
+  if (G.mode === 'title') { G.trans = 0; G.from = { pos: camera.position.clone(), quat: camera.quaternion.clone() }; hud.camera(CAMS[G.cam]); traffic.startDay(); }
   G.mode = 'drive';
   menu.hidden = true; $('hud').hidden = false; $('touch').hidden = !input.isTouch;
   last = performance.now();

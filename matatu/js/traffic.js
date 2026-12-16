@@ -1,5 +1,6 @@
-// AI traffic: saloons, rival matatus, pickups, lorries and boda bodas. They keep left,
+// AI traffic: saloons, 14-seater vans, pickups, lorries and boda bodas. They keep left,
 // follow the car ahead, stop at red lights, queue behind the bus and pass it when it's parked.
+// Rival matatus work your route: they speed to each stage and load the people waiting there.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -12,7 +13,15 @@ const TYPES = {
   pickup: { len: 5.2, w: 1.85, h: 1.8, v: [0.8, 1.0] },
   lorry: { len: 8.5, w: 2.5, h: 3.3, v: [0.6, 0.75] },
   boda: { len: 2.0, w: 0.8, h: 1.7, v: [0.9, 1.2] },
+  rival: { len: 9.4, w: 2.4, h: 3.0, v: [1.08, 1.16] },   // they don't keep to the limit
 };
+export const RIVALS = [
+  { name: 'purple', body: '#4a148c', band: '#ffd400', top: '#f2f2f2' },
+  { name: 'black', body: '#161616', band: '#e53935', top: '#2e7d32' },
+  { name: 'blue', body: '#0d47a1', band: '#ffffff', top: '#29b6f6' },
+];
+const KERB = 1.5 * LANE;   // the kerb lane, where the stages are
+const PER_STOP = [3, 7];   // how many a rival loads at one stage
 const PAINT = ['#f2f2f2', '#c0c4c8', '#1c1c1c', '#9b1c1c', '#1d3f8f', '#e0e0e0', '#5d6d7e', '#7a5c3c'];
 
 const geoCache = {};
@@ -47,12 +56,28 @@ function flatten(group) {
   return m;
 }
 
-function makeCar(type) { return flatten(buildCar(type)); }
+function makeCar(type, livery) { return flatten(buildCar(type, livery)); }
 
-function buildCar(type) {
+function buildCar(type, livery) {
   const t = TYPES[type], g = new THREE.Group(), paint = mat(type === 'van' ? '#f4f4f0' : pick(PAINT));
   const glass = mat('#1a2633', { metalness: 0.5, roughness: 0.15 }), dark = mat('#161616');
   const wheel = G('wheel', () => new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12).rotateZ(Math.PI / 2));
+  if (type === 'rival') {   // a full-size nganya in its sacco's colours, with a lit route board
+    const L = t.len, W = t.w;
+    part(g, G('rvLow', () => new THREE.BoxGeometry(W, 1.15, L)), mat(livery.body), 0, 1.02, 0);
+    part(g, G('rvBand', () => new THREE.BoxGeometry(W + 0.02, 0.22, L - 0.4)), mat(livery.band), 0, 1.2, 0);
+    part(g, G('rvWin', () => new THREE.BoxGeometry(W - 0.04, 0.85, L - 0.9)), glass, 0, 2.02, 0.25);
+    part(g, G('rvWs', () => new THREE.BoxGeometry(W - 0.2, 0.85, 0.05)), glass, 0, 2.02, -L / 2 - 0.01);
+    part(g, G('rvTop', () => new THREE.BoxGeometry(W, 0.5, L)), mat(livery.top), 0, 2.69, 0);
+    part(g, G('rvBoard', () => new THREE.BoxGeometry(W - 0.7, 0.28, 0.05)), mat('#ffb300', { emissive: '#ff8f00', emissiveIntensity: 0.6 }), 0, 2.69, -L / 2 - 0.02);
+    const big = G('rvWheel', () => new THREE.CylinderGeometry(0.5, 0.5, 0.3, 14).rotateZ(Math.PI / 2));
+    for (const s of [-1, 1]) for (const z of [-L / 2 + 1.7, L / 2 - 2.1]) part(g, big, dark, s * (W / 2 - 0.12), 0.5, z);
+    for (const s of [-1, 1]) {
+      part(g, G('lamp', () => new THREE.BoxGeometry(0.3, 0.14, 0.04)), mat('#fff8e1', { emissive: '#fff3c4', emissiveIntensity: 0.4 }), s * (W / 2 - 0.3), 0.8, -L / 2 - 0.01);
+      part(g, G('lamp', () => null), mat('#7a0b0b', { emissive: '#ff1a1a', emissiveIntensity: 0.5 }), s * (W / 2 - 0.3), 0.85, L / 2 + 0.01);
+    }
+    return g;
+  }
   if (type === 'boda') {
     part(g, G('bodaBody', () => new THREE.BoxGeometry(0.3, 0.45, 1.5)), mat(pick(['#b71c1c', '#1565c0', '#212121'])), 0, 0.7, 0);
     for (const z of [-0.65, 0.65]) part(g, G('bodaWheel', () => new THREE.CylinderGeometry(0.3, 0.3, 0.1, 12).rotateZ(Math.PI / 2)), dark, 0, 0.3, z);
@@ -93,8 +118,8 @@ export class Traffic {
     this.world = world; this.hooks = hooks; this.cars = [];
     this.speedMul = 1;   // below 1 in rush hour
     const loop = world.loop;
-    const add = (path, dir, off, u, type) => {
-      const t = TYPES[type], mesh = makeCar(type);
+    const add = (path, dir, off, u, type, livery) => {
+      const t = TYPES[type], mesh = makeCar(type, livery);
       scene.add(mesh);
       const body = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC });
       body.addShape(new CANNON.Box(new CANNON.Vec3(t.w / 2, t.h / 2, t.len / 2)), new CANNON.Vec3(0, t.h / 2 + 0.25, 0));
@@ -106,6 +131,8 @@ export class Traffic {
       return c;
     };
     const spawnU = world.stages[0].u;
+    this.rivals = RIVALS.map((r, k) => Object.assign(add(loop, 1, KERB, loop.wrap(spawnU + 300 + (k * loop.len) / 3), 'rival', r),
+      { rival: r, walking: 0, dwell: -1, stage: -1, lastStage: -1, took: 0, want: 0, callT: 0, doorX: 0, doorZ: 0 }));
     for (let k = 0; k < 44; k++) {
       const dir = k % 2 ? 1 : -1;
       const type = pick(['saloon', 'saloon', 'saloon', 'van', 'van', 'pickup', 'lorry', 'boda']);
@@ -129,6 +156,59 @@ export class Traffic {
   }
 
   setNight(k) { lampMat.color.setScalar(0.7 + 1.1 * k); }
+
+  // at the start of a day, one rival sets off just behind you, so there's a race to the first stages
+  startDay() {
+    const loop = this.world.loop, u0 = this.world.stages[0].u;
+    this.rivals.forEach((c, k) => {
+      Object.assign(c, { u: loop.wrap(u0 + (k ? 300 + (k * loop.len) / 3 : -70)), off: k ? KERB : 0.5 * LANE, offTarget: k ? KERB : 0.5 * LANE, v: k ? c.v : 8, dwell: -1, lastStage: k ? -1 : 0 });
+      this.pose(c); c.px = c.x; c.pz = c.z; c.pyaw = c.yaw; c.body.position.set(c.x, 0, c.z);
+    });
+  }
+
+  // a rival working the stages: pull into the kerb lane, stop in the stage box, load, move on
+  rivalStages(c, dt, bus, gap) {
+    const loop = this.world.loop;
+    c.approach = false;
+    if (c.dwell >= 0) {
+      c.dwell += dt; c.callT -= dt;
+      if (c.callT <= 0 && c.took < c.want) { c.callT = 0.7; if (this.hooks.rivalBoard(c, c.stage)) c.took++; }
+      if (c.dwell > 14 || (c.dwell > 4 && !c.walking && (c.took >= c.want || !this.hooks.waiting(c.stage)))) {
+        this.hooks.rivalLeft(c, c.stage, c.took);
+        c.dwell = -1; c.lastStage = c.stage;
+      }
+      return -1;   // stay put
+    }
+    for (const st of this.world.stages) {
+      if (st.i === c.lastStage) continue;
+      const d = loop.diff(st.u, c.u);
+      if (d < -2.5 || d > 160) continue;
+      // your bus in the stage box, or beside us: drive on
+      const bx = bus.x - st.x, bz = bus.z - st.z;
+      const inBox = Math.abs(bx * st.tx + bz * st.tz) < 10 && Math.abs(bx * st.lx + bz * st.lz) < 2.5;
+      if (inBox) { if (d < 12) c.lastStage = st.i; continue; }
+      if (d < 90 && Math.abs(c.offTarget - KERB) > 0.1 && this.laneFree(c, KERB, bus, d + 10)) c.offTarget = KERB;
+      if (Math.abs(c.off - KERB) > 0.4) { if (d < 15) c.lastStage = st.i; continue; }   // couldn't get in
+      c.approach = true;   // in the kerb lane and going for the stop: no overtaking now
+      gap = Math.min(gap, d + 2.5);
+      c.v = Math.min(c.v, Math.sqrt(4.4 * Math.max(d, 0)) + 0.3);   // brake steadily to stop in the box
+      if (Math.abs(d) < 2.5 && c.v < 0.6) {
+        Object.assign(c, { dwell: 0, stage: st.i, took: 0, callT: 1.2, want: Math.floor(rand(PER_STOP[0], PER_STOP[1] + 1)) });
+        return -1;
+      }
+      break;
+    }
+    return gap;
+  }
+
+  // nothing beside or just ahead in that lane, the player's bus included
+  laneFree(c, off, bus, ahead = 18) {
+    const path = c.path;
+    const s = path.sample(c.u), bx = bus.x - s.x, bz = bus.z - s.z;
+    const along = (bx * s.tx + bz * s.tz) * c.dir, lat = bx * s.lx + bz * s.lz;
+    if (Math.abs(lat - off) < 2.8 && along > -bus.front - bus.rear - 4 && along < ahead) return false;
+    return this.cars.every(o => o === c || o.wait || o.path !== path || o.dir !== c.dir || Math.abs(o.offTarget - off) > 1 || Math.abs(path.diff(o.u, c.u)) > 14);
+  }
 
   // move cars out of the space a bus has just appeared in, e.g. a coach bought while parked in traffic
   clearArea(bus) {
@@ -162,12 +242,14 @@ export class Traffic {
       }
       const limit = path.closed ? this.world.limitAt(c.u) / 3.6 : 40 / 3.6;
       const vMax = limit * c.vMax * this.speedMul;
-      let gap = 200, byBus = false;
+      let gap = 200, byBus = false, slow = null, player = false;
       for (const o of this.cars) {
         if (o === c || o.wait || o.path !== path || o.dir !== c.dir || Math.abs(o.off - c.off) > 1.8) continue;
-        const d = this.ahead(c, o);
-        if (d < gap + o.len) gap = Math.min(gap, d - (o.len + c.len) / 2);
+        const d = this.ahead(c, o), g = d - (o.len + c.len) / 2;
+        if (d < gap + o.len && g < gap) { gap = g; slow = o; }
       }
+      // pull round a rival loading at a stage like a parked bus; rivals also pass slow traffic
+      byBus = slow && gap < 25 && ((slow.dwell >= 0) || (c.rival && slow.v < 0.6 * limit * c.vMax));
       for (const st of path.stops) {
         if (st.dir !== c.dir) continue;
         let d = (st.u - c.u) * c.dir;
@@ -184,7 +266,13 @@ export class Traffic {
         const o = bus.front - 0.4 - (k * (bus.front + bus.rear - 0.8)) / 3;
         const bx = bus.x + bus.fx * o - c.x, bz = bus.z + bus.fz * o - c.z;
         const ah = bx * hx + bz * hz, side = Math.abs(bx * hz - bz * hx);
-        if (ah > 0 && ah < 45 && side < 2.7) { const g = ah - c.len / 2 - 1.5; if (g < gap) { gap = g; byBus = true; } }
+        if (ah > 0 && ah < 45 && side < 2.7) { const g = ah - c.len / 2 - 1.5; if (g < gap) { gap = g; byBus = player = true; } }
+      }
+      if (c.rival) {
+        const s = path.sample(c.u), side = TYPES.rival.w / 2 + 0.6, fwd = c.len / 2 - 1.2;   // the door, kerb side at the front
+        c.doorX = c.x + s.lx * side + s.tx * fwd; c.doorZ = c.z + s.lz * side + s.tz * fwd;
+        gap = this.rivalStages(c, dt, bus, gap);
+        if (gap < 0) { c.v = 0; c.blockT = 0; this.pose(c); c.body.velocity.setZero(); continue; }
       }
       // intelligent driver model
       const v = c.v, sStar = 2.5 + v * 1.3;
@@ -198,10 +286,9 @@ export class Traffic {
       if (byBus && c.v < 0.5) c.blockT += dt; else c.blockT = Math.max(0, c.blockT - dt);
       c.hornT -= dt;
       if (c.blockT > 2.5 && c.hornT <= 0) { c.hornT = rand(5, 9); this.hooks.honk(Math.hypot(bus.x - c.x, bus.z - c.z)); }
-      if (path.closed && c.blockT > 3) {
+      if (path.closed && c.blockT > (c.rival ? 1.5 : 3) && (!c.approach || player)) {   // a rival heading for a stop only pulls round your bus
         const other = c.dir * (Math.abs(c.offTarget) > LANE ? 0.5 * LANE : 1.5 * LANE);
-        const free = this.cars.every(o => o === c || o.path !== path || o.dir !== c.dir || Math.abs(o.offTarget - other) > 1 || Math.abs(path.diff(o.u, c.u)) > 14);
-        if (free) { c.offTarget = other; c.blockT = 0; }
+        if (this.laneFree(c, other, bus)) { c.offTarget = other; c.blockT = 0; }
       }
       c.off += clamp(c.offTarget - c.off, -1.4 * dt, 1.4 * dt);
 

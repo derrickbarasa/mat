@@ -23,6 +23,13 @@ export const UPGRADES = {
       { label: "51-seater coach: 18 more seats, but heavier, thirstier and the owner's target is KSh 6,500", price: 45000, vehicle: 'coach' },
     ],
   },
+  crew: {
+    name: 'Makanga',
+    levels: [
+      { label: 'No makanga: you drive and collect', makanga: false, wage: 0 },
+      { label: 'Hire a makanga: faster boarding, calls your stops, shouts people over while you wait and outshouts rivals. Wage KSh 600 a shift', price: 2500, makanga: true, wage: 600 },
+    ],
+  },
   sound: {
     name: 'Sound system',
     levels: [

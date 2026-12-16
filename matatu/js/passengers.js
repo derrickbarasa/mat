@@ -1,5 +1,6 @@
 // Passengers: they wait at stages, walk to the open door, board, ride, and pay when they get off.
-// What they pay depends on how smoothly you drove while they were on board.
+// What they pay depends on how smoothly you drove while they were on board. Rival matatus load
+// them too, and a makanga (conductor) shouts more of them over while you wait.
 import * as THREE from 'three';
 import { BUS } from './busPhysics.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -37,6 +38,7 @@ export class Passengers {
     this.scene = scene; this.world = world; this.hooks = hooks;
     this.people = []; this.onboard = []; this.timer = 0;
     this.rush = 1;   // more people about in rush hour
+    this.quick = 1;  // below 1 with a makanga hurrying people on and off
     this.spawnT = world.stages.map(() => rand(2, 8));
     world.stages.forEach((st, i) => { for (let k = 0, n = i === 0 ? 6 : 2 + Math.floor(rand(0, 5)); k < n; k++) this.spawn(i); });
   }
@@ -46,14 +48,23 @@ export class Passengers {
   alightingAt(i) { return this.onboard.filter(p => p.dest === i).length; }
   comfort() { return this.onboard.length ? this.onboard.reduce((a, p) => a + p.comfort, 0) / this.onboard.length : 100; }
 
-  spawn(i) {
+  spawn(i, walkIn = false) {   // walkIn: they come along the pavement, called over by a makanga
     const used = new Set(this.people.filter(p => p.stage === i && p.state !== 'leave').map(p => p.slot));
     let slot = 0; while (used.has(slot)) slot++;
-    const spot = this.world.stages[i].spot(slot), mesh = makePerson();
-    mesh.position.set(spot.x, 0.14, spot.z); mesh.rotation.y = spot.face;
+    const st = this.world.stages[i], spot = st.spot(slot), mesh = makePerson(), from = walkIn ? rand(12, 20) * (rand() < 0.5 ? -1 : 1) : 0;
+    mesh.position.set(spot.x + st.tx * from, 0.14, spot.z + st.tz * from); mesh.rotation.y = spot.face;
     this.scene.add(mesh);
     const n = this.world.stages.length, hops = 1 + Math.floor(rand(0, 4));
-    this.people.push({ mesh, stage: i, slot, dest: (i + hops) % n, hops, state: 'wait', phase: rand(0, 6), route: null });
+    this.people.push({ mesh, stage: i, slot, dest: (i + hops) % n, hops, state: walkIn ? 'back' : 'wait', phase: rand(0, 6), route: null });
+  }
+
+  // a rival loading at stage i calls the nearest person over; false if nobody is waiting
+  toRival(i, car) {
+    const p = this.people.filter(q => q.stage === i && q.state === 'wait')
+      .sort((a, b) => (a.mesh.position.x - car.doorX) ** 2 + (a.mesh.position.z - car.doorZ) ** 2 - (b.mesh.position.x - car.doorX) ** 2 - (b.mesh.position.z - car.doorZ) ** 2)[0];
+    if (!p) return false;
+    p.state = 'rival'; p.rival = car; car.walking++;
+    return true;
   }
 
   shake(amount) { for (const p of this.onboard) p.comfort = Math.max(0, p.comfort - amount); }
@@ -86,23 +97,26 @@ export class Passengers {
     this.hooks.boarded(this.world.stages[p.dest].name);
   }
 
-  // ctx: { docked: stage index or -1, doorOpen, door: {x, z}, camX, camZ }
+  // ctx: { docked: stage index or -1, doorOpen, door: {x, z}, camX, camZ, tout: a makanga is calling people over }
   update(dt, ctx) {
     this.spawnT.forEach((t, i) => {
       this.spawnT[i] = t - dt;
-      if (this.spawnT[i] <= 0) { this.spawnT[i] = rand(6, 15) * 33 / BUS.capacity / this.rush; if (this.waitingAt(i) < maxWaiting(this.rush) && i !== ctx.docked) this.spawn(i); }
+      if (this.spawnT[i] > 0) return;
+      const touting = ctx.tout && i === ctx.docked;
+      this.spawnT[i] = touting ? rand(3, 6) : rand(6, 15) * 33 / BUS.capacity / this.rush;
+      if (this.waitingAt(i) < maxWaiting(this.rush) && (i !== ctx.docked || touting)) this.spawn(i, touting);
     });
 
     if (ctx.docked >= 0 && ctx.doorOpen) {
       this.timer -= dt;
       if (this.timer <= 0) {
-        if (this.alightingAt(ctx.docked)) { this.alight(ctx.docked, ctx.door); this.timer = 0.8; }
+        if (this.alightingAt(ctx.docked)) { this.alight(ctx.docked, ctx.door); this.timer = 0.8 * this.quick; }
         else {
           const walking = this.people.filter(p => p.state === 'board').length;
           if (this.onboard.length + walking < BUS.capacity) {
             const next = this.people.filter(p => p.stage === ctx.docked && p.state === 'wait')
               .sort((a, b) => (a.mesh.position.x - ctx.door.x) ** 2 + (a.mesh.position.z - ctx.door.z) ** 2 - (b.mesh.position.x - ctx.door.x) ** 2 - (b.mesh.position.z - ctx.door.z) ** 2)[0];
-            if (next) { next.state = 'board'; this.timer = 0.55; }
+            if (next) { next.state = 'board'; this.timer = 0.55 * this.quick; }
           }
         }
       }
@@ -114,6 +128,10 @@ export class Passengers {
       if (p.state === 'board') {
         if (ctx.docked !== p.stage || !ctx.doorOpen) p.state = 'back';
         else { tx = ctx.door.x; tz = ctx.door.z; }
+      }
+      if (p.state === 'rival') {   // walking to a rival's door; back to the stage if it pulls away first
+        if (p.rival.dwell < 0) { p.state = 'back'; p.rival.walking--; }
+        else { tx = p.rival.doorX; tz = p.rival.doorZ; }
       }
       if (p.state === 'back') { const s = this.world.stages[p.stage].spot(p.slot); tx = s.x; tz = s.z; }
       if (p.state === 'leave') { [tx, tz] = p.route[0]; }
@@ -127,6 +145,7 @@ export class Passengers {
       const dx = tx - pos.x, dz = tz - pos.z, d = Math.hypot(dx, dz);
       if (d < 0.25) {
         if (p.state === 'board') { this.board(p); continue; }
+        if (p.state === 'rival') { p.rival.walking--; this.scene.remove(m); this.people.splice(this.people.indexOf(p), 1); continue; }
         if (p.state === 'back') { p.state = 'wait'; m.rotation.y = this.world.stages[p.stage].spot(p.slot).face; continue; }
         if (p.state === 'leave') { p.route.shift(); if (!p.route.length) { this.scene.remove(m); this.people.splice(this.people.indexOf(p), 1); } continue; }
       }

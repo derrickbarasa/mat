@@ -14,7 +14,7 @@ export const SHIFT = {
 export const clockText = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
 
 export class Shift {
-  constructor(loop, day = 1, kind = 'afternoon') { this.loop = loop; this.target = 0; this.kind = SHIFTS[kind] ? kind : 'afternoon'; this.reset(day); }
+  constructor(loop, day = 1, kind = 'afternoon') { this.loop = loop; this.target = 0; this.wage = 0; this.kind = SHIFTS[kind] ? kind : 'afternoon'; this.reset(day); }
 
   get start() { return SHIFTS[this.kind].start; }
   get due() { return SHIFTS[this.kind].due; }
@@ -49,7 +49,8 @@ export class Shift {
       [`Fuel (${this.litres.toFixed(1)} L)`, -this.fuelCost],
       ["Owner's target", -this.target],
     ];
+    if (this.wage) lines.push(["Makanga's wage", -this.wage]);
     if (onTime) lines.push(['On-time bonus', SHIFT.bonus]);
-    return { onTime, lines, target: this.target, takeHome: lines.reduce((a, l) => a + l[1], 0), owed: this.fuelCost + this.target - (onTime ? SHIFT.bonus : 0) };
+    return { onTime, lines, target: this.target, takeHome: lines.reduce((a, l) => a + l[1], 0), owed: this.fuelCost + this.target + this.wage - (onTime ? SHIFT.bonus : 0) };
   }
 }

@@ -139,7 +139,7 @@ export class BusVisuals {
   constructor(scene, renderer) {
     this.scene = scene;
     this.maxAniso = renderer.capabilities.getMaxAnisotropy();
-    this.door = 0; this.blink = 0; this.glb = null;
+    this.door = 0; this.blink = 0; this.glb = null; this.hasMakanga = false; this.wave = 0;
 
     const M = this.mats = {
       livery: new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.15 }),
@@ -187,7 +187,7 @@ export class BusVisuals {
     this.buildInterior();
     this.buildWheels();
     this.buildLights();
-    const keep = new Set([...this.riders, this.driver]);
+    const keep = new Set([...this.riders, this.driver, this.makanga]);
     mergeByMaterial(this.exterior, keep);
     mergeByMaterial(this.interior, keep);
     if (this.glbWrap) this.showGLB();
@@ -302,6 +302,19 @@ export class BusVisuals {
     I.add(box(0.36, 0.88, 1.0, 1.85, -3.05, -2.95, M.seat));
     this.driver = new THREE.Mesh(seatedGeo('#ffffff', '#5a3a22', '#1f2a44'), M.people);
     this.driver.position.set(0.62, -0.02, -3.3); I.add(this.driver);
+    // the makanga rides in the doorway, and steps out to call people over at stages
+    const coat = '#7b1f2e', trousers = '#1f2a44';
+    this.makanga = new THREE.Mesh(mergeGeometries([
+      partGeo(new THREE.BoxGeometry(0.15, 0.84, 0.17), trousers, -0.11, 0.44, 0),
+      partGeo(new THREE.BoxGeometry(0.15, 0.84, 0.17), trousers, 0.11, 0.44, 0),
+      partGeo(new THREE.BoxGeometry(0.46, 0.66, 0.27), coat, 0, 1.17, 0),
+      partGeo(new THREE.BoxGeometry(0.11, 0.6, 0.13), coat, -0.29, 1.14, 0),
+      partGeo(new THREE.BoxGeometry(0.11, 0.62, 0.13), coat, 0.3, 1.72, 0),   // arm up: on the rail, or waving
+      partGeo(new THREE.SphereGeometry(0.14, 10, 8), '#5a3a22', 0, 1.64, 0),
+      partGeo(new THREE.BoxGeometry(0.3, 0.07, 0.34), '#111111', 0, 1.79, 0.04),   // cap
+    ]), M.people);
+    this.makanga.visible = false; this.makanga.castShadow = true;
+    I.add(this.makanga);
     const sw = this.steerWheel = new THREE.Group();
     const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.025, 8, 24), M.black);
     sw.add(rim);
@@ -453,6 +466,7 @@ export class BusVisuals {
   }
 
   setRiders(n) { this.riders.forEach((m, i) => { m.visible = i < n; }); }
+  setMakanga(on) { this.hasMakanga = on; }
 
   doorPoint(out) {   // where passengers walk to, on the road beside the door
     return out.set(-HW - 0.7, -BUS.rideY, (DOOR0 + DOOR1) / 2).applyQuaternion(this.root.quaternion).add(this.root.position);
@@ -485,5 +499,13 @@ export class BusVisuals {
     M.indL.emissiveIntensity = on && s.indL ? 3 : 0;
     M.indR.emissiveIntensity = on && s.indR ? 3 : 0;
     this.driver.visible = !s.cockpit;
+    const mk = this.makanga;
+    mk.visible = this.hasMakanga;
+    if (mk.visible) {   // out on the road while the door is open, waving people over
+      const out = d > 0.6;
+      this.wave += dt;
+      mk.position.set(out ? -HW - 0.55 : -HW + 0.45, out ? 0 : 0.6, (DOOR0 + DOOR1) / 2 + (out ? 0.4 : 0));
+      mk.rotation.set(0, -Math.PI / 2, out ? Math.sin(this.wave * 5) * 0.08 : 0);
+    }
   }
 }
