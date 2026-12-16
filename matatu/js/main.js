@@ -10,6 +10,7 @@ import { Passengers } from './passengers.js';
 import { GameAudio } from './audio.js';
 import { Controls } from './controls.js';
 import { Hud } from './hud.js';
+import { Shift, SHIFT, clockText } from './shift.js';
 import { clamp, damp, wrapAngle, ksh } from './util.js';
 
 const FIX = 1 / 60;
@@ -65,7 +66,7 @@ const hud = new Hud(world);
 const traffic = new Traffic(scene, phys, world, { honk: d => audio.beep(d) });
 const pax = new Passengers(scene, world, {
   pay(amount, msg, comfort) {
-    G.cash += amount; G.earned += amount;
+    G.cash += amount; G.earned += amount; shift.fares += amount;
     hud.say(`+${ksh(amount)}  “${msg}”`, comfort > 55 ? 'good' : 'warn');
     audio.ching(); store();
   },
@@ -73,7 +74,8 @@ const pax = new Passengers(scene, world, {
 });
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch { return {}; } })();
-function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cash: G.cash, livery: look.liveryKey === 'custom' ? 'nganya' : look.liveryKey, auto: bus.auto })); } catch { /* private mode */ } }
+function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cash: G.cash, day: shift.day, livery: look.liveryKey === 'custom' ? 'nganya' : look.liveryKey, auto: bus.auto })); } catch { /* private mode */ } }
+const shift = new Shift(world.loop, Number.isFinite(saved.day) ? saved.day : 1);
 if (LIVERIES[saved.livery]) look.setLivery(saved.livery);
 if (saved.auto === false) bus.setAuto(false);
 
@@ -114,7 +116,7 @@ function fixedStep(controls) {
 }
 
 // ---------- rules, stages and passengers ----------
-function fine(n, why) { G.cash -= n; hud.say(`Kanjo: ${why}. Fine ${ksh(n)}`, 'bad'); audio.fine(); store(); }
+function fine(n, why) { G.cash -= n; shift.fines += n; hud.say(`Kanjo: ${why}. Fine ${ksh(n)}`, 'bad'); audio.fine(); store(); }
 
 function action(a) {
   switch (a) {
@@ -142,7 +144,7 @@ function action(a) {
     case 'pause': if (G.mode === 'drive') openMenu('pause'); else if (G.mode === 'pause') closeMenu(); break;
     case 'mute': audio.setMuted(!audio.muted); hud.say(audio.muted ? 'Sound off' : 'Sound on', 'dim'); break;
     case 'tune': audio.tune(); break;
-    case 'start': if (G.mode !== 'drive') closeMenu(); break;
+    case 'start': if (G.mode === 'summary') $('btnNext').click(); else if (G.mode !== 'drive') closeMenu(); break;
   }
 }
 
@@ -152,7 +154,7 @@ function resetBus() {
   bus.place(s.x + s.lx * off, s.z + s.lz * off, Math.atan2(-s.tx, -s.tz));
   prevPos.copy(bus.body.position); prevQuat.copy(bus.body.quaternion);
   G.doorTarget = G.door = 0; G.chaseYaw = Math.atan2(-s.tx, -s.tz);
-  if (G.flipT > 1) { G.cash -= 300; hud.say(`Recovery truck: ${ksh(300)}`, 'bad'); }
+  if (G.flipT > 1) { G.cash -= 300; shift.damage += 300; hud.say(`Recovery truck: ${ksh(300)}`, 'bad'); }
   G.flipT = 0; G.near = null;
 }
 
@@ -180,6 +182,13 @@ function drive(dt) {
   G.near = loop.nearest(p.x, p.z, G.near ? G.near.i : -1);
   const kmh = bus.speed * 3.6, limit = world.limitAt(G.near.u), onRoad = Math.abs(G.near.lat) < ROAD_HALF + 2;
 
+  // the timetable
+  const wasLate = shift.late;
+  if (shift.update(dt, G.near.u, bus.gas, bus.rpm)) {
+    hud.say(shift.lastLoop ? `Loop ${shift.loopsDone} done at ${clockText(shift.clock)}. Sign off at ${world.stages[0].name}` : `Loop ${shift.loopsDone} of ${SHIFT.loops} done at ${clockText(shift.clock)}`, 'good');
+  }
+  if (shift.late && !wasLate) hud.say(`It's ${clockText(SHIFT.due)}. You're late, so no on-time bonus today`, 'bad');
+
   // speed cameras
   G.fineCD -= dt;
   if (onRoad && Math.abs(kmh) > limit + 8) G.overT += dt; else G.overT = Math.max(0, G.overT - dt);
@@ -202,7 +211,7 @@ function drive(dt) {
     G.hitCD = 0.8;
     audio.thud(hit.v);
     pax.shake(hit.v * 6);
-    if (hit.car) { const cost = Math.round(Math.min(5000, 300 * hit.v) / 50) * 50; G.cash -= cost; hud.say(`Crash! You pay the other driver ${ksh(cost)}`, 'bad'); }
+    if (hit.car) { const cost = Math.round(Math.min(5000, 300 * hit.v) / 50) * 50; G.cash -= cost; shift.damage += cost; hud.say(`Crash! You pay the other driver ${ksh(cost)}`, 'bad'); }
     else if (hit.v > 2.5) hud.say('Crunch! Passengers are shaken', 'bad');
   }
 
@@ -233,6 +242,7 @@ function drive(dt) {
     st.glow.state = docked === st.i ? (G.door > 0.9 ? 3 : 2) : inZone === st.i ? 1 : 0;
   }
   if (docked >= 0 && G.door > 0.95) world.stages[docked].served = true;
+  if (shift.lastLoop && docked === 0 && G.door > 0.95 && !pax.alightingAt(0)) { endShift(); return; }
   G.docked = docked;
 
   const L = loop.len;
@@ -254,6 +264,8 @@ function drive(dt) {
 
   let hint = '';
   if (G.flipT > 1.5) hint = 'Press R to call the recovery truck';
+  else if (shift.lastLoop && docked === 0 && G.door > 0.95) hint = 'Signing off…';
+  else if (shift.lastLoop && docked === 0) hint = 'Open the doors (F) to sign off';
   else if (docked >= 0 && G.door < 0.05) hint = 'Press F to open the doors';
   else if (docked >= 0 && G.door > 0.95) {
     const off = pax.alightingAt(docked), wait = pax.waitingAt(docked);
@@ -264,7 +276,8 @@ function drive(dt) {
   else if (G.nextDist < 120 && G.nextDist > 15) hint = `${G.next.name} stage ahead. Slow down`;
 
   hud.update(dt, {
-    cash: G.cash, pax: pax.count, capacity: BUS.capacity, comfort: pax.comfort(),
+    cash: G.cash, pax: pax.count,
+    shift: { clock: clockText(shift.clock), due: clockText(SHIFT.due), late: shift.late, loop: Math.min(shift.loopsDone + 1, SHIFT.loops), loops: SHIFT.loops, fares: shift.fares, target: SHIFT.target, fuel: shift.fuelCost }, capacity: BUS.capacity, comfort: pax.comfort(),
     next: { i: G.next.i, name: G.next.name, dist: G.nextDist, off: pax.alightingAt(G.next.i), waiting: pax.waitingAt(G.next.i) },
     kmh, gear: bus.gear, auto: bus.auto, rpm: bus.rpm, indL: G.ind === -1 || G.ind === 2, indR: G.ind === 1 || G.ind === 2, blinkOn: G.blinkOn,
     door: G.door, handbrake: s.handbrake, lights: G.lights, limit, over: Math.abs(kmh) > limit + 3, hint,
@@ -346,12 +359,13 @@ canvas.addEventListener('wheel', (e) => { if (G.cam === 0) G.chaseDist = clamp(G
 // ---------- menus ----------
 const $ = id => document.getElementById(id);
 const menu = $('menu');
+const timetable = () => `Drive ${SHIFT.loops} loops and sign off at Kencom by ${clockText(SHIFT.due)}. The owner's target is ${ksh(SHIFT.target)}, and you pay for your fuel.`;
 function openMenu(kind) {
   G.mode = kind === 'pause' ? 'pause' : 'title';
-  $('btnGo').textContent = kind === 'pause' ? 'Resume' : G.cash ? 'Continue shift' : 'Start shift';
+  $('btnGo').textContent = kind === 'pause' ? 'Resume' : `Start day ${shift.day}`;
   $('menuSub').textContent = kind === 'pause'
-    ? `Paused. Wallet ${ksh(G.cash)}, earned ${ksh(G.earned)} this session.`
-    : 'Route 45, Kencom ⇄ Githurai. Pick people up at the stages, keep them comfortable and stay on the right side of the kanjo.';
+    ? `Paused at ${clockText(shift.clock)}, loop ${Math.min(shift.loopsDone + 1, SHIFT.loops)} of ${SHIFT.loops}. Fares so far ${ksh(shift.fares)}. Wallet ${ksh(G.cash)}.`
+    : `Route 45, Kencom ⇄ Githurai. ${timetable()} Keep passengers comfortable and stay on the right side of the kanjo.`;
   menu.hidden = false; $('hud').hidden = true; $('touch').hidden = true;
   audio.horn(false);
   if (audio.ctx) audio.engine(IDLE, 0);
@@ -364,6 +378,32 @@ function closeMenu() {
   last = performance.now();
 }
 $('btnGo').addEventListener('click', closeMenu);
+
+// ---------- end of shift ----------
+function endShift() {
+  shift.finishedAt = shift.clock;
+  const r = shift.settle();
+  G.cash -= r.owed;
+  G.mode = 'summary';
+  $('sumTitle').textContent = `Day ${shift.day} done`;
+  $('sumSub').textContent = r.onTime
+    ? `Signed off at ${clockText(shift.finishedAt)}, on time.`
+    : `Signed off at ${clockText(shift.finishedAt)}, ${Math.round(shift.finishedAt - SHIFT.due)} minutes late. No bonus.`;
+  const rows = r.lines.map(([k, v]) => `<tr><td>${k}</td><td class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v < 0 ? '−' : v > 0 ? '+' : ''}${ksh(Math.abs(v))}</td></tr>`);
+  rows.push(`<tr class="total"><td>Take-home</td><td class="${r.takeHome < 0 ? 'neg' : 'pos'}">${r.takeHome < 0 ? '−' : ''}${ksh(Math.abs(r.takeHome))}</td></tr>`);
+  $('sumTable').innerHTML = rows.join('');
+  $('sumWallet').textContent = `Wallet ${ksh(G.cash)}` + (shift.fares < SHIFT.target ? `. Fares fell short of the owner's target, so the difference came out of your pocket.` : '.');
+  shift.reset(shift.day + 1);
+  store();
+  $('summary').hidden = false; $('hud').hidden = true; $('touch').hidden = true;
+  audio.horn(false);
+  if (audio.ctx) audio.engine(IDLE, 0);
+}
+$('btnNext').addEventListener('click', () => {
+  $('summary').hidden = true;
+  G.mode = 'pause'; closeMenu();
+  hud.say(`Day ${shift.day}. ${SHIFT.loops} loops, due back by ${clockText(SHIFT.due)}`, 'dim');
+});
 
 const lv = $('liveries');
 for (const [key, L] of Object.entries(LIVERIES)) {
@@ -457,7 +497,7 @@ document.body.classList.add('ready');
 window.__simReady = true;
 // handy from the console; tick() runs the game without waiting for frames
 window.__sim = {
-  G, bus, world, pax, traffic, look, input, camera, renderer, scene,
+  G, shift, bus, world, pax, traffic, look, input, camera, renderer, scene,
   tick(seconds, controls = {}) {
     const c = { ...NO_INPUT, ...controls };
     for (let t = 0; t < seconds; t += FIX) { fixedStep(c); world.update(FIX, G.time); G.time += FIX; drive(FIX); }

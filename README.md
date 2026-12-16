@@ -60,10 +60,11 @@ cd matatu
 python -m http.server 8000    # then open http://localhost:8000/
 ```
 
+- **Shift:** each day runs from 14:00. Drive two loops and sign off at Kencom by 18:00 for an on-time bonus. At the end a pay summary settles your fares against fines, crash damage, fuel and the owner's daily target, and you keep the rest. Timings and prices are in `js/shift.js`.
 - **Stages:** stop inside the glowing box, open the doors with F, and passengers get off, pay, and board. Fares drop when you brake hard, corner fast, hit bumps fast or crash.
 - **Kanjo:** speed cameras (50 km/h in town, 80 on Thika Road) and red-light fines at the four junctions.
 - **Bus:** raycast-vehicle physics with soft suspension, a 6-speed automatic or manual gearbox, handbrake, indicators, headlights and a sliding door.
 - **Garage:** three built-in liveries, or upload your own PNG livery or a `.glb` bus model.
-- **Code:** `js/world.js` (route, junctions, buildings, stages), `js/busPhysics.js`, `js/busVisuals.js`, `js/traffic.js`, `js/passengers.js`, `js/audio.js`, `js/controls.js`, `js/hud.js`, `js/main.js`.
+- **Code:** `js/world.js` (route, junctions, buildings, stages), `js/shift.js`, `js/busPhysics.js`, `js/busVisuals.js`, `js/traffic.js`, `js/passengers.js`, `js/audio.js`, `js/controls.js`, `js/hud.js`, `js/main.js`.
 
 All sound is synthesised in the browser with the Web Audio API, so there are no audio files and no copyrighted music. The Saccos are fictional.

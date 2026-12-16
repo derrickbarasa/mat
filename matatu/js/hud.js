@@ -7,7 +7,7 @@ export class Hud {
   constructor(world) {
     this.world = world;
     this.el = {};
-    for (const id of ['hud', 'cash', 'pax', 'comfort', 'nextName', 'nextDist', 'nextInfo', 'kmh', 'gear', 'gearMode', 'rpm', 'indL', 'indR', 'lpDoor', 'lpPark', 'lpLights', 'limit', 'limitNum', 'hint', 'toasts', 'camLabel', 'map']) this.el[id] = $(id);
+    for (const id of ['hud', 'cash', 'pax', 'comfort', 'nextName', 'nextDist', 'nextInfo', 'kmh', 'gear', 'gearMode', 'rpm', 'indL', 'indR', 'lpDoor', 'lpPark', 'lpLights', 'limit', 'limitNum', 'hint', 'toasts', 'camLabel', 'map', 'clock', 'loop', 'target', 'fuel']) this.el[id] = $(id);
     this.ctx = this.el.map.getContext('2d');
     this.mapT = 0; this.last = {};
   }
@@ -34,6 +34,13 @@ export class Hud {
     this.set('pax', `${s.pax}/${s.capacity}`);
     this.el.comfort.style.width = Math.round(s.comfort) + '%';
     this.el.comfort.style.background = s.comfort > 75 ? '#3dff7a' : s.comfort > 50 ? '#ffd23f' : '#ff4d4d';
+    const sh = s.shift;
+    this.set('clock', `${sh.clock} / ${sh.due}`);
+    this.toggle('clock', 'late', sh.late);
+    this.set('loop', `${sh.loop}/${sh.loops}`);
+    this.el.target.style.width = Math.min(100, (sh.fares / sh.target) * 100) + '%';
+    this.el.target.style.background = sh.fares >= sh.target ? '#3dff7a' : '#22e1ff';
+    this.set('fuel', ksh(sh.fuel));
     this.set('nextName', s.next.name);
     this.set('nextDist', s.next.dist < 15 ? 'here' : Math.round(s.next.dist / 10) * 10 + ' m');
     this.set('nextInfo', `${s.next.off} off · ${s.next.waiting} waiting`);

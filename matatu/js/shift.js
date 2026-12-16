@@ -1,0 +1,48 @@
+// The shift: a timetable of loops to finish by a set time, the owner's daily target, and fuel.
+// Fares, fines and crash costs hit the wallet as they happen; fuel and the target are settled at the end.
+
+export const SHIFT = {
+  start: 14 * 60, due: 18 * 60,   // game clock, minutes after midnight
+  minPerSec: 0.14,                // game minutes per real second: 4 game hours ≈ 29 real minutes
+  loops: 2, target: 4000, bonus: 500, fuelPrice: 180,
+};
+
+export const clockText = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
+
+export class Shift {
+  constructor(loop, day = 1) { this.loop = loop; this.reset(day); }
+
+  reset(day) {
+    Object.assign(this, { day, clock: SHIFT.start, prog: 0, lastU: null, loopsDone: 0, finishedAt: 0, fares: 0, fines: 0, damage: 0, litres: 0 });
+  }
+
+  get late() { return this.clock > SHIFT.due; }
+  get lastLoop() { return this.loopsDone >= SHIFT.loops; }   // all loops driven; sign off at Kencom
+  get fuelCost() { return Math.round(this.litres * SHIFT.fuelPrice / 10) * 10; }
+
+  // u: where the bus is along the loop. Returns true when a loop has just been completed.
+  update(dt, u, gas, rpm) {
+    this.clock += dt * SHIFT.minPerSec;
+    this.litres += dt * (0.0006 + 0.009 * gas * Math.min(1, rpm / 2700));   // idle, plus load
+    if (this.lastU !== null) {
+      const d = this.loop.diff(u, this.lastU);
+      if (Math.abs(d) < 20) this.prog += d;   // ignore the jump when the bus is put back on the road
+    }
+    this.lastU = u;
+    if (this.loopsDone < SHIFT.loops && this.prog >= (this.loopsDone + 1) * this.loop.len - 8) { this.loopsDone++; return true; }
+    return false;
+  }
+
+  settle() {
+    const onTime = this.finishedAt <= SHIFT.due;
+    const lines = [
+      ['Fares', this.fares],
+      ['Kanjo fines', -this.fines],
+      ['Crash damage', -this.damage],
+      [`Fuel (${this.litres.toFixed(1)} L)`, -this.fuelCost],
+      ["Owner's target", -SHIFT.target],
+    ];
+    if (onTime) lines.push(['On-time bonus', SHIFT.bonus]);
+    return { onTime, lines, takeHome: lines.reduce((a, l) => a + l[1], 0), owed: this.fuelCost + SHIFT.target - (onTime ? SHIFT.bonus : 0) };
+  }
+}

@@ -33,6 +33,10 @@
       <div id="cash" class="cash">KSh 0</div>
       <div class="line"><span>Passengers</span><b id="pax">0/33</b></div>
       <div class="line"><span>Comfort</span><div class="bar"><i id="comfort"></i></div></div>
+      <div class="line"><span>Clock</span><b id="clock">14:00</b></div>
+      <div class="line"><span>Loop</span><b id="loop">1/2</b></div>
+      <div class="line"><span>Target</span><div class="bar"><i id="target"></i></div></div>
+      <div class="line"><span>Fuel</span><b id="fuel">KSh 0</b></div>
     </div>
     <div class="panel next">
       <small>Next stage</small>
@@ -76,6 +80,7 @@
       <div class="cols">
         <section>
           <h2>How it works</h2>
+          <p>Each shift runs from 14:00. Drive two loops of the route and sign off at Kencom by 18:00 for an on-time bonus. At the end you pay the owner's daily target and your fuel, and keep the rest.</p>
           <p>Stop inside the glowing box at each stage, open the doors with <kbd>F</kbd>, let people off and on, then close the doors and go.</p>
           <p>Passengers pay when they get off. Braking hard, fast corners, bumps taken fast and crashes all cut what they pay. Kanjo fine you for speeding and red lights.</p>
           <h2>Garage</h2>
@@ -103,6 +108,16 @@
           </table>
         </section>
       </div>
+    </div>
+  </div>
+
+  <div id="summary" hidden>
+    <div class="card narrow">
+      <h1 id="sumTitle">Day 1 done</h1>
+      <p id="sumSub" class="sub"></p>
+      <table class="pay" id="sumTable"></table>
+      <p id="sumWallet" class="muted"></p>
+      <div class="row"><button class="btn big" id="btnNext">Next shift</button></div>
     </div>
   </div>
 
