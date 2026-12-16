@@ -16,6 +16,13 @@ export const UPGRADES = {
       { label: 'Discs with ABS: shortest, smoothest stops', price: 11000, brake: 1.4, calm: 1.6 },
     ],
   },
+  bus: {
+    name: 'Bus',
+    levels: [
+      { label: '33-seater nganya', vehicle: 'matatu' },
+      { label: "51-seater coach: 18 more seats, but heavier, thirstier and the owner's target is KSh 6,500", price: 45000, vehicle: 'coach' },
+    ],
+  },
   sound: {
     name: 'Sound system',
     levels: [

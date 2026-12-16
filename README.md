@@ -51,7 +51,7 @@ node test-bot.js index.html worst2   # every route after a failure: patched-up m
 
 ## Matatu Simulator (3D)
 
-`matatu/` holds a separate 3D driving sim in the style of Bus Simulator Indonesia: you drive a 33-seater nganya round a Nairobi loop (Kencom, Ngara, Pangani, Thika Road, Roysambu, Kasarani, Githurai) with a chase, cockpit or orbit camera. It uses Three.js and cannon-es from the jsDelivr CDN through an import map, with no build step.
+`matatu/` holds a separate 3D driving sim in the style of Bus Simulator Indonesia: you drive a 33-seater nganya (or later a 51-seater coach) round a Nairobi loop (Kencom, Ngara, Pangani, Thika Road, Roysambu, Kasarani, Githurai) with a chase, cockpit or orbit camera. It uses Three.js and cannon-es from the jsDelivr CDN through an import map, with no build step.
 
 ES modules don't load from `file://`, so serve the folder:
 
@@ -64,7 +64,7 @@ python -m http.server 8000    # then open http://localhost:8000/
 - **Stages:** stop inside the glowing box, open the doors with F, and passengers get off, pay, and board. Fares drop when you brake hard, corner fast, hit bumps fast or crash.
 - **Kanjo:** speed cameras (50 km/h in town, 80 on Thika Road) and red-light fines at the four junctions.
 - **Bus:** raycast-vehicle physics with soft suspension, a 6-speed automatic or manual gearbox, handbrake, indicators, headlights and a sliding door.
-- **Garage:** spend take-home pay on a stronger engine (more power, more fuel), better brakes (shorter stops, fewer jolted passengers) and a sound system (happy riders tip). Prices and effects are in `js/garage.js`. Pick one of three built-in liveries, or upload your own PNG livery or a `.glb` bus model.
+- **Garage:** spend take-home pay on a stronger engine (more power, more fuel), better brakes (shorter stops, fewer jolted passengers) and a sound system (happy riders tip). For KSh 45,000 you can trade up to a 51-seater coach: bigger crowds wait for it at the stages, but it's heavier, burns more fuel and the owner's target rises to KSh 6,500. Prices and effects are in `js/garage.js`. Pick one of three built-in liveries, or upload your own PNG livery or a `.glb` bus model.
 - **Code:** `js/world.js` (route, junctions, buildings, stages), `js/shift.js`, `js/garage.js`, `js/busPhysics.js`, `js/busVisuals.js`, `js/traffic.js`, `js/passengers.js`, `js/audio.js`, `js/controls.js`, `js/hud.js`, `js/main.js`.
 
 All sound is synthesised in the browser with the Web Audio API, so there are no audio files and no copyrighted music. The Saccos are fictional.

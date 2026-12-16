@@ -80,7 +80,16 @@ function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cash: G
 const shift = new Shift(world.loop, Number.isFinite(saved.day) ? saved.day : 1);
 const garage = { ...stockGarage(), ...saved.garage };
 let fx;
-function applyGarage() { fx = effects(garage); bus.torqueMul = fx.torque; bus.brakeMul = fx.brake; }
+function applyGarage() {
+  fx = effects(garage);
+  if (BUS.key !== fx.vehicle) {
+    bus.setVehicle(fx.vehicle); look.build();
+    const p = bus.body.position, f = bus.forward();
+    traffic.clearArea({ x: p.x, z: p.z, fx: f.x, fz: f.z, front: BUS.front, rear: BUS.rear });
+  }
+  bus.torqueMul = fx.torque * BUS.torque; bus.brakeMul = fx.brake * BUS.brake;
+  shift.target = BUS.target;
+}
 applyGarage();
 if (LIVERIES[saved.livery]) look.setLivery(saved.livery);
 if (saved.auto === false) bus.setAuto(false);
@@ -93,7 +102,7 @@ const G = {
   trans: 1, from: null, orbitOff: new THREE.Vector3(12, 6, 14), docked: -1, next: world.stages[1],
 };
 
-bus.body.addEventListener('collide', (e) => {
+bus.onCollide((e) => {
   if (e.body === world.groundBody || e.body.isBump) return;
   const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
   if (v > 1.2) G.impacts.push({ v, car: e.body.car });
@@ -105,7 +114,7 @@ function fixedStep(controls) {
   bus.doorsOpen = G.door > 0.01;
   bus.update(FIX, controls);
   const f = bus.forward();
-  traffic.step(FIX, { x: bus.body.position.x, z: bus.body.position.z, fx: f.x, fz: f.z });
+  traffic.step(FIX, { x: bus.body.position.x, z: bus.body.position.z, fx: f.x, fz: f.z, front: BUS.front, rear: BUS.rear });
   prevPos.copy(bus.body.position); prevQuat.copy(bus.body.quaternion);
   phys.step(FIX);
   for (let i = 0; i < 4; i++) {   // speed bumps, felt once per axle
@@ -190,7 +199,7 @@ function drive(dt) {
 
   // the timetable
   const wasLate = shift.late;
-  if (shift.update(dt, G.near.u, bus.gas, bus.rpm, fx.fuel)) {
+  if (shift.update(dt, G.near.u, bus.gas, bus.rpm, fx.fuel * BUS.fuel)) {
     hud.say(shift.lastLoop ? `Loop ${shift.loopsDone} done at ${clockText(shift.clock)}. Sign off at ${world.stages[0].name}` : `Loop ${shift.loopsDone} of ${SHIFT.loops} done at ${clockText(shift.clock)}`, 'good');
   }
   if (shift.late && !wasLate) hud.say(`It's ${clockText(SHIFT.due)}. You're late, so no on-time bonus today`, 'bad');
@@ -283,7 +292,7 @@ function drive(dt) {
 
   hud.update(dt, {
     cash: G.cash, pax: pax.count,
-    shift: { clock: clockText(shift.clock), due: clockText(SHIFT.due), late: shift.late, loop: Math.min(shift.loopsDone + 1, SHIFT.loops), loops: SHIFT.loops, fares: shift.fares, target: SHIFT.target, fuel: shift.fuelCost }, capacity: BUS.capacity, comfort: pax.comfort(),
+    shift: { clock: clockText(shift.clock), due: clockText(SHIFT.due), late: shift.late, loop: Math.min(shift.loopsDone + 1, SHIFT.loops), loops: SHIFT.loops, fares: shift.fares, target: shift.target, fuel: shift.fuelCost }, capacity: BUS.capacity, comfort: pax.comfort(),
     next: { i: G.next.i, name: G.next.name, dist: G.nextDist, off: pax.alightingAt(G.next.i), waiting: pax.waitingAt(G.next.i) },
     kmh, gear: bus.gear, auto: bus.auto, rpm: bus.rpm, indL: G.ind === -1 || G.ind === 2, indR: G.ind === 1 || G.ind === 2, blinkOn: G.blinkOn,
     door: G.door, handbrake: s.handbrake, lights: G.lights, limit, over: Math.abs(kmh) > limit + 3, hint,
@@ -321,7 +330,7 @@ function updateCamera(dt, pose) {
   }
   if (G.cam === 0) {
     G.chaseYaw += wrapAngle(busYaw - G.chaseYaw) * damp(3.2, dt);
-    const yaw = G.chaseYaw + G.lookYaw, d = G.chaseDist;
+    const yaw = G.chaseYaw + G.lookYaw, d = G.chaseDist + BUS.rear - BUS.front;   // further back for a longer bus
     desiredPos.set(pose.pos.x + Math.sin(yaw) * d, pose.pos.y + 2.6 + d * 0.17, pose.pos.z + Math.cos(yaw) * d);
     target.set(pose.pos.x - Math.sin(yaw) * 5, pose.pos.y + 1.4, pose.pos.z - Math.cos(yaw) * 5);
     lookM.lookAt(desiredPos, target, UP); desiredQuat.setFromRotationMatrix(lookM);
@@ -365,7 +374,7 @@ canvas.addEventListener('wheel', (e) => { if (G.cam === 0) G.chaseDist = clamp(G
 // ---------- menus ----------
 const $ = id => document.getElementById(id);
 const menu = $('menu');
-const timetable = () => `Drive ${SHIFT.loops} loops and sign off at Kencom by ${clockText(SHIFT.due)}. The owner's target is ${ksh(SHIFT.target)}, and you pay for your fuel.`;
+const timetable = () => `Drive ${SHIFT.loops} loops and sign off at Kencom by ${clockText(SHIFT.due)}. The owner's target is ${ksh(shift.target)}, and you pay for your fuel.`;
 function openMenu(kind) {
   G.mode = kind === 'pause' ? 'pause' : 'title';
   $('btnGo').textContent = kind === 'pause' ? 'Resume' : `Start day ${shift.day}`;
@@ -399,7 +408,7 @@ function endShift() {
   const rows = r.lines.map(([k, v]) => `<tr><td>${k}</td><td class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v < 0 ? '−' : v > 0 ? '+' : ''}${ksh(Math.abs(v))}</td></tr>`);
   rows.push(`<tr class="total"><td>Take-home</td><td class="${r.takeHome < 0 ? 'neg' : 'pos'}">${r.takeHome < 0 ? '−' : ''}${ksh(Math.abs(r.takeHome))}</td></tr>`);
   $('sumTable').innerHTML = rows.join('');
-  $('sumWallet').textContent = `Wallet ${ksh(G.cash)}` + (shift.fares < SHIFT.target ? `. Fares fell short of the owner's target, so the difference came out of your pocket.` : '.');
+  $('sumWallet').textContent = `Wallet ${ksh(G.cash)}` + (shift.fares < r.target ? `. Fares fell short of the owner's target, so the difference came out of your pocket.` : '.');
   shift.reset(shift.day + 1);
   store();
   $('summary').hidden = false; $('hud').hidden = true; $('touch').hidden = true;

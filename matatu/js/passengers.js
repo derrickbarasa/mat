@@ -7,7 +7,8 @@ import { SKIN, SHIRTS, partGeo } from './busVisuals.js';
 import { rand, pick } from './util.js';
 
 const WALK = 1.7;
-const MAX_WAITING = 9;
+// crowds scale with the bus, so a coach has more people to carry
+const maxWaiting = () => Math.round((9 * BUS.capacity) / 33);
 const personMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
 
 const HAPPY = ['Asante dere!', 'Safi sana, dere.', 'Smooth ride, thank you!', 'Poa sana!'];
@@ -88,7 +89,7 @@ export class Passengers {
   update(dt, ctx) {
     this.spawnT.forEach((t, i) => {
       this.spawnT[i] = t - dt;
-      if (this.spawnT[i] <= 0) { this.spawnT[i] = rand(6, 15); if (this.waitingAt(i) < MAX_WAITING && i !== ctx.docked) this.spawn(i); }
+      if (this.spawnT[i] <= 0) { this.spawnT[i] = rand(6, 15) * 33 / BUS.capacity; if (this.waitingAt(i) < maxWaiting() && i !== ctx.docked) this.spawn(i); }
     });
 
     if (ctx.docked >= 0 && ctx.doorOpen) {

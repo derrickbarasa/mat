@@ -1,4 +1,4 @@
-// The bus you see: a procedural 33-seater nganya with rotating wheels, a sliding passenger door,
+// The bus you see: a procedural nganya (33 seats, or a 51-seat coach stretched behind the front axle) with rotating wheels, a sliding passenger door,
 // working lights, a cab with a steering wheel and seated passengers, plus runtime livery (PNG)
 // and .glb model loading. Built in road coordinates (y up from the road, front at -Z, right at +X).
 import * as THREE from 'three';
@@ -6,7 +6,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUS } from './busPhysics.js';
 import { canvasTex, rand, pick } from './util.js';
 
-const HL = 4.7, HW = 1.22, T = 0.06;               // half length, half width, wall thickness
+const HL = BUS.front, HW = 1.22, T = 0.06;         // front overhang from the body origin, half width, wall thickness
+let RL = BUS.rear;                                  // rear end, set from the bus being built
 const Y0 = 0.45, BELT = 1.55, WTOP = 2.55, ROOF = 2.95, ARCH = 1.15;
 const DOOR0 = -4.58, DOOR1 = -3.62;                 // passenger door on the left, ahead of the front wheels
 export const EYE = new THREE.Vector3(0.62, 1.9, -3.45);   // driver's eye, right-hand drive
@@ -47,7 +48,7 @@ export const LIVERIES = {
       g.fillStyle = '#f5c400'; g.fillRect(0, 152, w, 22);   // the yellow line every matatu carries
       g.fillStyle = '#7a1424'; g.font = '900 52px "Arial Black", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText('TUKO PAMOJA SACCO', w / 2, 198);
-      g.fillStyle = '#ffffff'; g.font = 'bold 26px Arial, sans-serif'; g.fillText('FLEET 045 · 33 SEATER', w / 2, 247);
+      g.fillStyle = '#ffffff'; g.font = 'bold 26px Arial, sans-serif'; g.fillText(`FLEET 045 · ${BUS.capacity} SEATER`, w / 2, 247);
       g.fillStyle = '#7a1424'; g.fillText('KENCOM ⇄ GITHURAI', w / 2, 22);
     },
   },
@@ -74,7 +75,7 @@ function projectUV(geo) {
   const p = geo.attributes.position, n = geo.attributes.normal, uv = geo.attributes.uv;
   for (let i = 0; i < p.count; i++) {
     const z = p.getZ(i);
-    uv.setXY(i, n.getX(i) > 0.5 ? (HL - z) / (2 * HL) : (z + HL) / (2 * HL), (p.getY(i) - Y0) / (ROOF - Y0));
+    uv.setXY(i, n.getX(i) > 0.5 ? (RL - z) / (HL + RL) : (z + HL) / (HL + RL), (p.getY(i) - Y0) / (ROOF - Y0));
   }
 }
 
@@ -136,13 +137,7 @@ function mergeByMaterial(group, keep) {
 
 export class BusVisuals {
   constructor(scene, renderer) {
-    this.root = new THREE.Group();
-    this.shell = new THREE.Group();
-    this.shell.position.y = -BUS.rideY;
-    this.root.add(this.shell);
-    scene.add(this.root);
-    this.exterior = new THREE.Group(); this.interior = new THREE.Group();
-    this.shell.add(this.exterior, this.interior);
+    this.scene = scene;
     this.maxAniso = renderer.capabilities.getMaxAnisotropy();
     this.door = 0; this.blink = 0; this.glb = null;
 
@@ -169,6 +164,25 @@ export class BusVisuals {
       people: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }),
     };
     this.setLivery('nganya');
+    this.build();
+  }
+
+  // (re)build the bus for whatever BUS currently holds, keeping materials, livery and any loaded model
+  build() {
+    RL = BUS.rear;
+    if (this.root) {
+      if (this.glbWrap) this.shell.remove(this.glbWrap);   // before disposing, so a loaded model survives
+      this.scene.remove(this.root);
+      this.root.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    }
+    this.root = new THREE.Group();
+    this.shell = new THREE.Group();
+    this.shell.position.y = -BUS.rideY;
+    this.root.add(this.shell);
+    this.scene.add(this.root);
+    this.exterior = new THREE.Group(); this.interior = new THREE.Group();
+    this.shell.add(this.exterior, this.interior);
+    if (this.liveryKey && this.liveryKey !== 'custom') this.setLivery(this.liveryKey);   // the seat count is painted on
     this.buildBody();
     this.buildInterior();
     this.buildWheels();
@@ -176,6 +190,7 @@ export class BusVisuals {
     const keep = new Set([...this.riders, this.driver]);
     mergeByMaterial(this.exterior, keep);
     mergeByMaterial(this.interior, keep);
+    if (this.glbWrap) this.showGLB();
   }
 
   buildBody() {
@@ -183,25 +198,26 @@ export class BusVisuals {
     const LV = [M.livery, M.livery, M.livery, M.livery, M.livery, M.livery];
     const left = [M.inner, ...LV.slice(1)], right = [M.livery, M.inner, ...LV.slice(2)];
     const xl = [-HW, -HW + T], xr = [HW - T, HW];
-    const archF = [-3.62, -2.18], archR = [1.3, 2.7];
+    const archF = [-3.62, -2.18], archR = [BUS.axleR - 0.7, BUS.axleR + 0.7];
     // left wall
-    for (const [z0, z1] of [[archF[1], archR[0]], [archR[1], HL]]) add(box(...xl, Y0, ARCH, z0, z1, left, true));
-    add(box(...xl, ARCH, BELT, DOOR1, HL, left, true));
-    add(box(...xl, WTOP, ROOF, DOOR1, HL, left, true));
+    for (const [z0, z1] of [[archF[1], archR[0]], [archR[1], RL]]) add(box(...xl, Y0, ARCH, z0, z1, left, true));
+    add(box(...xl, ARCH, BELT, DOOR1, RL, left, true));
+    add(box(...xl, WTOP, ROOF, DOOR1, RL, left, true));
     add(box(...xl, Y0, ROOF, -HL, DOOR0, left, true));
     add(box(...xl, 2.75, ROOF, DOOR0, DOOR1, left, true));
     // right wall
-    for (const [z0, z1] of [[-HL, archF[0]], [archF[1], archR[0]], [archR[1], HL]]) add(box(...xr, Y0, ARCH, z0, z1, right, true));
-    add(box(...xr, ARCH, BELT, -HL, HL, right, true));
-    add(box(...xr, WTOP, ROOF, -HL, HL, right, true));
+    for (const [z0, z1] of [[-HL, archF[0]], [archF[1], archR[0]], [archR[1], RL]]) add(box(...xr, Y0, ARCH, z0, z1, right, true));
+    add(box(...xr, ARCH, BELT, -HL, RL, right, true));
+    add(box(...xr, WTOP, ROOF, -HL, RL, right, true));
     // window pillars and glass
-    for (const z of [-3.5, -2.35, -1.2, -0.05, 1.1, 2.25, 3.4, 4.6]) {
-      add(box(...xl, BELT, WTOP, z - 0.06, Math.min(z + 0.06, HL), left, true));
-      add(box(...xr, BELT, WTOP, z - 0.06, Math.min(z + 0.06, HL), right, true));
+    for (let z = -3.5; z < RL; z += 1.15) {
+      const zz = RL - z < 0.3 ? RL - 0.1 : z;   // the last pillar sits on the rear corner
+      add(box(...xl, BELT, WTOP, zz - 0.06, Math.min(zz + 0.06, RL), left, true));
+      add(box(...xr, BELT, WTOP, zz - 0.06, Math.min(zz + 0.06, RL), right, true));
     }
     add(box(...xr, BELT, WTOP, -HL, -4.55, right, true));
-    add(box(-HW + 0.02, -HW + 0.04, BELT, WTOP, DOOR1, HL, M.glass));
-    add(box(HW - 0.04, HW - 0.02, BELT, WTOP, -4.55, HL, M.glass));
+    add(box(-HW + 0.02, -HW + 0.04, BELT, WTOP, DOOR1, RL, M.glass));
+    add(box(HW - 0.04, HW - 0.02, BELT, WTOP, -4.55, RL, M.glass));
     // front: panel, windscreen, pillars, header
     const front = [M.paint, M.paint, M.paint, M.paint, M.inner, M.paint];
     add(box(-HW, HW, Y0, 1.35, -HL, -HL + T, front));
@@ -210,19 +226,19 @@ export class BusVisuals {
     add(box(-1.1, 1.1, 1.35, 2.75, -HL + 0.02, -HL + 0.04, M.screen));
     // rear
     const rear = [M.paint, M.paint, M.paint, M.paint, M.paint, M.inner];
-    add(box(-HW, HW, Y0, 1.65, HL - T, HL, rear));
-    add(box(-HW, -1.0, 1.65, 2.5, HL - T, HL, rear)); add(box(1.0, HW, 1.65, 2.5, HL - T, HL, rear));
-    add(box(-HW, HW, 2.5, ROOF, HL - T, HL, rear));
-    add(box(-1.0, 1.0, 1.65, 2.5, HL - 0.04, HL - 0.02, M.glass));
+    add(box(-HW, HW, Y0, 1.65, RL - T, RL, rear));
+    add(box(-HW, -1.0, 1.65, 2.5, RL - T, RL, rear)); add(box(1.0, HW, 1.65, 2.5, RL - T, RL, rear));
+    add(box(-HW, HW, 2.5, ROOF, RL - T, RL, rear));
+    add(box(-1.0, 1.0, 1.65, 2.5, RL - 0.04, RL - 0.02, M.glass));
     // roof with a light ceiling inside, spoiler and hatch
-    add(box(-HW, HW, ROOF, ROOF + 0.1, -HL, HL, [M.paint, M.paint, M.paint, M.ceiling, M.paint, M.paint]));
+    add(box(-HW, HW, ROOF, ROOF + 0.1, -HL, RL, [M.paint, M.paint, M.paint, M.ceiling, M.paint, M.paint]));
     add(box(-0.45, 0.45, ROOF + 0.1, ROOF + 0.2, -1.2, -0.3, M.black));
-    add(box(-1.1, 1.1, ROOF + 0.32, ROOF + 0.4, 4.2, 4.78, M.paint));
-    for (const x of [-0.9, 0.9]) add(box(x - 0.04, x + 0.04, ROOF + 0.1, ROOF + 0.33, 4.4, 4.5, M.chrome));
+    add(box(-1.1, 1.1, ROOF + 0.32, ROOF + 0.4, RL - 0.5, RL + 0.08, M.paint));
+    for (const x of [-0.9, 0.9]) add(box(x - 0.04, x + 0.04, ROOF + 0.1, ROOF + 0.33, RL - 0.3, RL - 0.2, M.chrome));
     // underside skirt and bumpers
-    add(box(-HW + 0.1, HW - 0.1, Y0 - 0.05, Y0 + 0.02, -HL, HL, M.black));
+    add(box(-HW + 0.1, HW - 0.1, Y0 - 0.05, Y0 + 0.02, -HL, RL, M.black));
     add(box(-1.25, 1.25, 0.42, 0.72, -HL - 0.1, -HL + 0.02, M.black));
-    add(box(-1.25, 1.25, 0.42, 0.72, HL - 0.02, HL + 0.1, M.black));
+    add(box(-1.25, 1.25, 0.42, 0.72, RL - 0.02, RL + 0.1, M.black));
     add(box(-0.62, 0.62, 0.78, 1.18, -HL - 0.015, -HL, M.black));
     // mirrors on stalks, bus style
     for (const s of [-1, 1]) {
@@ -230,8 +246,8 @@ export class BusVisuals {
       add(box(s > 0 ? HW + 0.28 : -HW - 0.36, s > 0 ? HW + 0.36 : -HW - 0.28, 2.1, 2.66, -HL - 0.2, -HL - 0.05, M.black));
     }
     // neon strips along the cant rail
-    add(box(-HW - 0.012, -HW, WTOP + 0.05, WTOP + 0.09, DOOR1, HL - 0.1, M.neon));
-    add(box(HW, HW + 0.012, WTOP + 0.05, WTOP + 0.09, -HL + 0.1, HL - 0.1, M.neon));
+    add(box(-HW - 0.012, -HW, WTOP + 0.05, WTOP + 0.09, DOOR1, RL - 0.1, M.neon));
+    add(box(HW, HW + 0.012, WTOP + 0.05, WTOP + 0.09, -HL + 0.1, RL - 0.1, M.neon));
     // destination board and plates
     const dest = canvasTex(512, 48, (g, w, h) => {
       g.fillStyle = '#120800'; g.fillRect(0, 0, w, h);
@@ -243,7 +259,7 @@ export class BusVisuals {
     const pf = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.13), new THREE.MeshStandardMaterial({ map: plateTex('KDK 254M', '#ffffff') }));
     pf.position.set(0, 0.57, -HL - 0.105); pf.rotation.y = Math.PI; E.add(pf);
     const pr = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.13), new THREE.MeshStandardMaterial({ map: plateTex('KDK 254M', '#ffd400') }));
-    pr.position.set(0, 0.86, HL + 0.003); E.add(pr);
+    pr.position.set(0, 0.86, RL + 0.003); E.add(pr);
 
     // sliding door: steps out, then slides back along the body like a matatu door
     const door = this.doorGroup = new THREE.Group();
@@ -259,11 +275,12 @@ export class BusVisuals {
 
   buildInterior() {
     const I = this.interior, M = this.mats;
-    I.add(box(-HW + T, HW - T, Y0, 0.6, -HL + T, HL - T, M.floor));
-    // seats: 2 + 2 with an aisle, and a bench of five at the back
+    I.add(box(-HW + T, HW - T, Y0, 0.6, -HL + T, RL - T, M.floor));
+    // seats: rows of 2 + 2 with an aisle and a bench of five at the back; a coach adds a pair beside the driver
     this.seats = [];
-    for (let r = 0; r < 7; r++) for (const x of [-0.98, -0.52, 0.52, 0.98]) this.seats.push([x, -2.55 + r * 0.85]);
-    for (const x of [-0.98, -0.5, 0, 0.5, 0.98]) this.seats.push([x, 3.95]);
+    for (let r = 0; r < BUS.rows; r++) for (const x of [-0.98, -0.52, 0.52, 0.98]) this.seats.push([x, -2.55 + r * 0.85]);
+    for (const x of [-0.98, -0.5, 0, 0.5, 0.98]) this.seats.push([x, RL - 0.75]);
+    for (let k = this.seats.length; k < BUS.capacity; k++) this.seats.push([k % 2 ? -0.52 : -0.98, -3.38]);
     const seatGeo = mergeGeometries([new THREE.BoxGeometry(0.44, 0.1, 0.42).translate(0, 1.0, 0), new THREE.BoxGeometry(0.44, 0.62, 0.08).translate(0, 1.36, 0.22)]);
     const seats = new THREE.InstancedMesh(seatGeo, M.seat, this.seats.length);
     const mtx = new THREE.Matrix4();
@@ -310,8 +327,8 @@ export class BusVisuals {
     });
     I.add(gauge);
     // nganya touches: ceiling neon, a screen up front and grab rails
-    I.add(box(-0.7, -0.66, ROOF - 0.04, ROOF - 0.01, -3.6, 4.4, M.neon2));
-    I.add(box(0.66, 0.7, ROOF - 0.04, ROOF - 0.01, -3.6, 4.4, M.neon));
+    I.add(box(-0.7, -0.66, ROOF - 0.04, ROOF - 0.01, -3.6, RL - 0.3, M.neon2));
+    I.add(box(0.66, 0.7, ROOF - 0.04, ROOF - 0.01, -3.6, RL - 0.3, M.neon));
     const tv = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.4), new THREE.MeshBasicMaterial({
       map: canvasTex(128, 72, (g, w, h) => {
         const gr = g.createLinearGradient(0, 0, w, h); gr.addColorStop(0, '#ff2bd6'); gr.addColorStop(1, '#22e1ff');
@@ -320,8 +337,8 @@ export class BusVisuals {
     }));
     tv.position.set(-0.3, 2.6, -3.0); I.add(tv);
     for (const x of [-0.3, 0.3]) {
-      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 7.6, 6).rotateX(Math.PI / 2), M.chrome);
-      rail.position.set(x, 2.7, 0.6); I.add(rail);
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, RL + 2.9, 6).rotateX(Math.PI / 2), M.chrome);
+      rail.position.set(x, 2.7, (RL - 3.2) / 2); I.add(rail);
     }
   }
 
@@ -350,9 +367,9 @@ export class BusVisuals {
     for (const s of [-1, 1]) {
       E.add(box(s * 0.62 - 0.22, s * 0.62 + 0.22, 0.86, 1.06, -HL - 0.02, -HL, M.head));
       E.add(box(s * 1.08 - 0.07, s * 1.08 + 0.07, 0.86, 1.06, -HL - 0.02, -HL, s < 0 ? M.indL : M.indR));
-      E.add(box(s * 1.05 - 0.08, s * 1.05 + 0.08, 0.75, 1.35, HL, HL + 0.02, M.tail));
-      E.add(box(s * 1.05 - 0.08, s * 1.05 + 0.08, 1.4, 1.55, HL, HL + 0.02, s < 0 ? M.indL : M.indR));
-      E.add(box(s * 0.7 - 0.08, s * 0.7 + 0.08, 0.76, 0.86, HL, HL + 0.02, M.reverse));
+      E.add(box(s * 1.05 - 0.08, s * 1.05 + 0.08, 0.75, 1.35, RL, RL + 0.02, M.tail));
+      E.add(box(s * 1.05 - 0.08, s * 1.05 + 0.08, 1.4, 1.55, RL, RL + 0.02, s < 0 ? M.indL : M.indR));
+      E.add(box(s * 0.7 - 0.08, s * 0.7 + 0.08, 0.76, 0.86, RL, RL + 0.02, M.reverse));
       E.add(box(s * HW - 0.01, s * HW + 0.01, 1.2, 1.3, -2.0, -1.8, s < 0 ? M.indL : M.indR));
     }
     const spot = this.headlight = new THREE.SpotLight('#fff4d6', 0, 70, 0.55, 0.6, 1.2);
@@ -398,18 +415,23 @@ export class BusVisuals {
     let bb = new THREE.Box3().setFromObject(model), size = bb.getSize(new THREE.Vector3());
     if (size.x > size.z) model.rotation.y = Math.PI / 2;
     bb = new THREE.Box3().setFromObject(holder); size = bb.getSize(new THREE.Vector3());
-    const k = (2 * HL) / Math.max(size.x, size.z);
+    const k = (HL + RL) / Math.max(size.x, size.z);
     holder.scale.setScalar(k);
     bb = new THREE.Box3().setFromObject(holder);
     const c = bb.getCenter(new THREE.Vector3());
-    holder.position.set(-c.x, -bb.min.y, -c.z);
+    holder.position.set(-c.x, -bb.min.y, -c.z + (RL - HL) / 2);
     let wheels = false;
     model.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } if (/wheel|tyre|tire/i.test(o.name)) wheels = true; });
     this.glb = holder; this.glbWrap = new THREE.Group(); this.glbWrap.add(holder);
+    this.glbWheels = wheels;
+    this.showGLB();
+    if (this.liveryKey === 'custom') this.paintGLB(this.mats.livery.map);
+  }
+
+  showGLB() {
     this.shell.add(this.glbWrap);
     this.exterior.visible = false; this.interior.visible = false;
-    for (const w of this.wheels) w.g.visible = !wheels;
-    if (this.liveryKey === 'custom') this.paintGLB(this.mats.livery.map);
+    for (const w of this.wheels) w.g.visible = !this.glbWheels;
   }
 
   turnGLB() { if (this.glbWrap) this.glbWrap.rotation.y += Math.PI; }

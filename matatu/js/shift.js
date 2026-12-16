@@ -4,13 +4,13 @@
 export const SHIFT = {
   start: 14 * 60, due: 18 * 60,   // game clock, minutes after midnight
   minPerSec: 0.14,                // game minutes per real second: 4 game hours ≈ 29 real minutes
-  loops: 2, target: 4000, bonus: 500, fuelPrice: 180,
+  loops: 2, bonus: 500, fuelPrice: 180,   // the owner's target comes with the bus
 };
 
 export const clockText = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
 
 export class Shift {
-  constructor(loop, day = 1) { this.loop = loop; this.reset(day); }
+  constructor(loop, day = 1) { this.loop = loop; this.target = 0; this.reset(day); }
 
   reset(day) {
     Object.assign(this, { day, clock: SHIFT.start, prog: 0, lastU: null, loopsDone: 0, finishedAt: 0, fares: 0, fines: 0, damage: 0, litres: 0 });
@@ -40,9 +40,9 @@ export class Shift {
       ['Kanjo fines', -this.fines],
       ['Crash damage', -this.damage],
       [`Fuel (${this.litres.toFixed(1)} L)`, -this.fuelCost],
-      ["Owner's target", -SHIFT.target],
+      ["Owner's target", -this.target],
     ];
     if (onTime) lines.push(['On-time bonus', SHIFT.bonus]);
-    return { onTime, lines, takeHome: lines.reduce((a, l) => a + l[1], 0), owed: this.fuelCost + SHIFT.target - (onTime ? SHIFT.bonus : 0) };
+    return { onTime, lines, target: this.target, takeHome: lines.reduce((a, l) => a + l[1], 0), owed: this.fuelCost + this.target - (onTime ? SHIFT.bonus : 0) };
   }
 }

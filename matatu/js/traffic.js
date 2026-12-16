@@ -122,6 +122,19 @@ export class Traffic {
     c.yaw = Math.atan2(-s.tx * c.dir, -s.tz * c.dir);   // models face -Z
   }
 
+  // move cars out of the space a bus has just appeared in, e.g. a coach bought while parked in traffic
+  clearArea(bus) {
+    for (const c of this.cars) {
+      if (c.wait) continue;
+      const dx = c.x - bus.x, dz = c.z - bus.z;
+      const along = dx * bus.fx + dz * bus.fz, side = Math.abs(dx * bus.fz - dz * bus.fx);
+      if (along > -bus.rear - c.len / 2 - 2 && along < bus.front + c.len / 2 + 2 && side < 3) {
+        c.u = c.path.wrap(c.u + c.dir * (bus.front + bus.rear + c.len + 8)); c.v = 0;
+        this.pose(c); c.px = c.x; c.pz = c.z; c.pyaw = c.yaw; c.body.position.set(c.x, 0, c.z);
+      }
+    }
+  }
+
   ahead(c, o) {   // distance from c forward to o along the path, or Infinity
     let d = (o.u - c.u) * c.dir;
     if (c.path.closed) d = ((d % c.path.len) + c.path.len) % c.path.len;
@@ -157,10 +170,11 @@ export class Traffic {
           if (light === 'R' || (light === 'Y' && front > 9)) gap = Math.min(gap, Math.max(front, 0));
         }
       }
-      // the player's bus, sampled at its nose, middle and tail
+      // the player's bus, sampled at four points from nose to tail
       const hx = -Math.sin(c.yaw), hz = -Math.cos(c.yaw);
-      for (const k of [-1, 0, 1]) {
-        const bx = bus.x + bus.fx * k * 4.3 - c.x, bz = bus.z + bus.fz * k * 4.3 - c.z;
+      for (let k = 0; k < 4; k++) {
+        const o = bus.front - 0.4 - (k * (bus.front + bus.rear - 0.8)) / 3;
+        const bx = bus.x + bus.fx * o - c.x, bz = bus.z + bus.fz * o - c.z;
         const ah = bx * hx + bz * hz, side = Math.abs(bx * hz - bz * hx);
         if (ah > 0 && ah < 45 && side < 2.7) { const g = ah - c.len / 2 - 1.5; if (g < gap) { gap = g; byBus = true; } }
       }
