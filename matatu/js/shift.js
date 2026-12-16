@@ -21,9 +21,9 @@ export class Shift {
   get fuelCost() { return Math.round(this.litres * SHIFT.fuelPrice / 10) * 10; }
 
   // u: where the bus is along the loop. Returns true when a loop has just been completed.
-  update(dt, u, gas, rpm) {
+  update(dt, u, gas, rpm, fuelMul = 1) {
     this.clock += dt * SHIFT.minPerSec;
-    this.litres += dt * (0.0006 + 0.009 * gas * Math.min(1, rpm / 2700));   // idle, plus load
+    this.litres += dt * fuelMul * (0.0006 + 0.009 * gas * Math.min(1, rpm / 2700));   // idle, plus load
     if (this.lastU !== null) {
       const d = this.loop.diff(u, this.lastU);
       if (Math.abs(d) < 20) this.prog += d;   // ignore the jump when the bus is put back on the road

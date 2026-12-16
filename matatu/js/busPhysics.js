@@ -45,6 +45,7 @@ export class BusPhysics {
     }
     v.addToWorld(phys);
     this.vehicle = v;
+    this.torqueMul = 1; this.brakeMul = 1;   // garage upgrades
     this.gear = 1; this.auto = true; this.rpm = IDLE; this.steer = 0;
     this.shiftT = 0; this.speed = 0; this.gas = 0; this.brake = 0; this.doorsOpen = false;
     this.events = [];
@@ -107,14 +108,14 @@ export class BusPhysics {
       else if (this.rpm < 1000 && this.gear > 1) { this.gear--; this.shiftT = 0.2; this.events.push('shift'); }
     }
     let force = 0;
-    if (this.gear !== 0 && this.shiftT <= 0) force = (gas * torque(this.rpm) * ratio * FINAL * EFF) / BUS.wheelR;
+    if (this.gear !== 0 && this.shiftT <= 0) force = (gas * torque(this.rpm) * this.torqueMul * ratio * FINAL * EFF) / BUS.wheelR;
     if (this.gear === -1) force = speed < -4.2 ? 0 : -force;
     this.gas = gas; this.brake = brk;
     v.applyEngineForce(0, 0); v.applyEngineForce(0, 1);
     v.applyEngineForce(force / 2, 2); v.applyEngineForce(force / 2, 3);
 
     // brakes: air brakes, rolling resistance, engine braking and a hold when parked
-    let n = brk * BRAKE_N + ROLL_N;
+    let n = brk * BRAKE_N * this.brakeMul + ROLL_N;
     if (gas < 0.05 && this.gear !== 0) n += 1500 * Math.min(1, this.rpm / 1500);
     if (gas < 0.05 && Math.abs(speed) < 0.4) n += 30000;
     for (let i = 0; i < 4; i++) v.setBrake((n / 4) * dt + (input.handbrake && i > 1 ? (HAND_N / 2) * dt : 0), i);

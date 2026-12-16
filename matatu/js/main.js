@@ -11,6 +11,7 @@ import { GameAudio } from './audio.js';
 import { Controls } from './controls.js';
 import { Hud } from './hud.js';
 import { Shift, SHIFT, clockText } from './shift.js';
+import { UPGRADES, stockGarage, effects } from './garage.js';
 import { clamp, damp, wrapAngle, ksh } from './util.js';
 
 const FIX = 1 / 60;
@@ -66,16 +67,21 @@ const hud = new Hud(world);
 const traffic = new Traffic(scene, phys, world, { honk: d => audio.beep(d) });
 const pax = new Passengers(scene, world, {
   pay(amount, msg, comfort) {
-    G.cash += amount; G.earned += amount; shift.fares += amount;
-    hud.say(`+${ksh(amount)}  “${msg}”`, comfort > 55 ? 'good' : 'warn');
+    const tip = comfort > 55 ? Math.round((amount * fx.tip) / 10) * 10 : 0;
+    G.cash += amount + tip; G.earned += amount + tip; shift.fares += amount + tip;
+    hud.say(`+${ksh(amount)}${tip ? ` and ${ksh(tip)} tip` : ''}  “${msg}”`, comfort > 55 ? 'good' : 'warn');
     audio.ching(); store();
   },
   boarded(dest) { hud.say(`Passenger to ${dest} boarded`, 'dim'); },
 });
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch { return {}; } })();
-function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cash: G.cash, day: shift.day, livery: look.liveryKey === 'custom' ? 'nganya' : look.liveryKey, auto: bus.auto })); } catch { /* private mode */ } }
+function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cash: G.cash, day: shift.day, garage, livery: look.liveryKey === 'custom' ? 'nganya' : look.liveryKey, auto: bus.auto })); } catch { /* private mode */ } }
 const shift = new Shift(world.loop, Number.isFinite(saved.day) ? saved.day : 1);
+const garage = { ...stockGarage(), ...saved.garage };
+let fx;
+function applyGarage() { fx = effects(garage); bus.torqueMul = fx.torque; bus.brakeMul = fx.brake; }
+applyGarage();
 if (LIVERIES[saved.livery]) look.setLivery(saved.livery);
 if (saved.auto === false) bus.setAuto(false);
 
@@ -184,7 +190,7 @@ function drive(dt) {
 
   // the timetable
   const wasLate = shift.late;
-  if (shift.update(dt, G.near.u, bus.gas, bus.rpm)) {
+  if (shift.update(dt, G.near.u, bus.gas, bus.rpm, fx.fuel)) {
     hud.say(shift.lastLoop ? `Loop ${shift.loopsDone} done at ${clockText(shift.clock)}. Sign off at ${world.stages[0].name}` : `Loop ${shift.loopsDone} of ${SHIFT.loops} done at ${clockText(shift.clock)}`, 'good');
   }
   if (shift.late && !wasLate) hud.say(`It's ${clockText(SHIFT.due)}. You're late, so no on-time bonus today`, 'bad');
@@ -222,7 +228,7 @@ function drive(dt) {
   const lat = Math.abs(bus.speed * bus.body.angularVelocity.y);
   G.harshCD -= dt;
   if (pax.count) {
-    if (G.accF < -5) { pax.shake(dt * 14); if (G.harshCD <= 0) { hud.say('Passengers thrown forward! Brake earlier', 'warn'); G.harshCD = 6; } }
+    if (G.accF < -5 - fx.calm) { pax.shake(dt * 14); if (G.harshCD <= 0) { hud.say('Passengers thrown forward! Brake earlier', 'warn'); G.harshCD = 6; } }
     if (lat > 3.6) { pax.shake(dt * 12); if (G.harshCD <= 0) { hud.say('Hold on! Take corners slower', 'warn'); G.harshCD = 6; } }
   }
 
@@ -365,7 +371,8 @@ function openMenu(kind) {
   $('btnGo').textContent = kind === 'pause' ? 'Resume' : `Start day ${shift.day}`;
   $('menuSub').textContent = kind === 'pause'
     ? `Paused at ${clockText(shift.clock)}, loop ${Math.min(shift.loopsDone + 1, SHIFT.loops)} of ${SHIFT.loops}. Fares so far ${ksh(shift.fares)}. Wallet ${ksh(G.cash)}.`
-    : `Route 45, Kencom ⇄ Githurai. ${timetable()} Keep passengers comfortable and stay on the right side of the kanjo.`;
+    : `Route 45, Kencom ⇄ Githurai. ${timetable()} Keep passengers comfortable and stay on the right side of the kanjo. Wallet ${ksh(G.cash)}.`;
+  buildUpgrades();
   menu.hidden = false; $('hud').hidden = true; $('touch').hidden = true;
   audio.horn(false);
   if (audio.ctx) audio.engine(IDLE, 0);
@@ -399,11 +406,32 @@ function endShift() {
   audio.horn(false);
   if (audio.ctx) audio.engine(IDLE, 0);
 }
-$('btnNext').addEventListener('click', () => {
-  $('summary').hidden = true;
-  G.mode = 'pause'; closeMenu();
-  hud.say(`Day ${shift.day}. ${SHIFT.loops} loops, due back by ${clockText(SHIFT.due)}`, 'dim');
-});
+$('btnNext').addEventListener('click', () => { $('summary').hidden = true; openMenu('title'); });
+
+// ---------- garage upgrades ----------
+const up = $('upgrades');
+function buildUpgrades() {
+  up.replaceChildren();
+  for (const [key, u] of Object.entries(UPGRADES)) {
+    const lvl = garage[key], next = u.levels[lvl + 1];
+    const row = document.createElement('div');
+    row.className = 'upg';
+    row.innerHTML = `<div><b>${u.name}</b> <span class="lvl">${'●'.repeat(lvl)}${'○'.repeat(u.levels.length - 1 - lvl)}</span>`
+      + `<small>${u.levels[lvl].label}</small>${next ? `<small class="nx">Next: ${next.label}</small>` : ''}</div>`;
+    const b = document.createElement('button');
+    b.className = 'btn' + (next ? '' : ' ghost');
+    b.textContent = next ? ksh(next.price) : 'Maxed';
+    b.disabled = !next || G.cash < next.price;
+    b.addEventListener('click', () => {
+      if (!next || G.cash < next.price) return;
+      G.cash -= next.price; garage[key]++;
+      applyGarage(); store(); audio.ching();
+      openMenu(G.mode);   // refreshes the wallet and the buttons
+    });
+    row.appendChild(b);
+    up.appendChild(row);
+  }
+}
 
 const lv = $('liveries');
 for (const [key, L] of Object.entries(LIVERIES)) {
@@ -497,7 +525,7 @@ document.body.classList.add('ready');
 window.__simReady = true;
 // handy from the console; tick() runs the game without waiting for frames
 window.__sim = {
-  G, shift, bus, world, pax, traffic, look, input, camera, renderer, scene,
+  G, shift, garage, bus, world, pax, traffic, look, input, camera, renderer, scene,
   tick(seconds, controls = {}) {
     const c = { ...NO_INPUT, ...controls };
     for (let t = 0; t < seconds; t += FIX) { fixedStep(c); world.update(FIX, G.time); G.time += FIX; drive(FIX); }

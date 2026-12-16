@@ -115,6 +115,13 @@ body:has(#touch:not([hidden])) #hint { bottom: 200px; }
 .btn.ghost:hover { border-color: var(--muted); }
 .btn.ghost.on { border-color: var(--yellow); color: var(--yellow); }
 .btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.upg { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.upg small { display: block; font-size: 12px; color: var(--muted); }
+.upg small.nx { color: var(--cyan); }
+.upg .lvl { color: var(--yellow); letter-spacing: 2px; font-size: 12px; }
+.upg .btn { flex: none; min-width: 96px; }
+.btn:disabled { opacity: 0.4; cursor: default; }
+#upgrades { margin-bottom: 12px; }
 .liveries { display: flex; gap: 8px; flex-wrap: wrap; }
 .file { display: block; margin: 10px 0; font-size: 13px; color: var(--muted); }
 .file input { display: block; margin-top: 4px; color: var(--ink); font-size: 13px; }
