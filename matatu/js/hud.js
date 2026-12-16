@@ -7,7 +7,7 @@ export class Hud {
   constructor(world) {
     this.world = world;
     this.el = {};
-    for (const id of ['hud', 'cash', 'pax', 'comfort', 'nextName', 'nextDist', 'nextInfo', 'kmh', 'gear', 'gearMode', 'rpm', 'indL', 'indR', 'lpDoor', 'lpPark', 'lpLights', 'limit', 'limitNum', 'hint', 'toasts', 'camLabel', 'map', 'clock', 'loop', 'target', 'fuel']) this.el[id] = $(id);
+    for (const id of ['hud', 'cash', 'pax', 'comfort', 'nextName', 'nextDist', 'nextInfo', 'kmh', 'gear', 'gearMode', 'rpm', 'indL', 'indR', 'lpDoor', 'lpPark', 'lpLights', 'limit', 'limitNum', 'hint', 'toasts', 'camLabel', 'map', 'clock', 'cond', 'loop', 'target', 'fuel']) this.el[id] = $(id);
     this.ctx = this.el.map.getContext('2d');
     this.mapT = 0; this.last = {};
   }
@@ -37,6 +37,7 @@ export class Hud {
     const sh = s.shift;
     this.set('clock', `${sh.clock} / ${sh.due}`);
     this.toggle('clock', 'late', sh.late);
+    this.set('cond', s.cond);
     this.set('loop', `${sh.loop}/${sh.loops}`);
     this.el.target.style.width = Math.min(100, (sh.fares / sh.target) * 100) + '%';
     this.el.target.style.background = sh.fares >= sh.target ? '#3dff7a' : '#22e1ff';

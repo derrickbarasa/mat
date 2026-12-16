@@ -125,6 +125,7 @@ body:has(#touch:not([hidden])) #hint { bottom: 200px; }
 .liveries { display: flex; gap: 8px; flex-wrap: wrap; }
 .file { display: block; margin: 10px 0; font-size: 13px; color: var(--muted); }
 .file input { display: block; margin-top: 4px; color: var(--ink); font-size: 13px; }
+.row .opt { margin-top: 0; }
 .opt { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; }
 select { background: #0b0d12; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; }
 .card.narrow { width: min(460px, 100%); }

@@ -8,7 +8,7 @@ import { rand, pick } from './util.js';
 
 const WALK = 1.7;
 // crowds scale with the bus, so a coach has more people to carry
-const maxWaiting = () => Math.round((9 * BUS.capacity) / 33);
+const maxWaiting = rush => Math.round((9 * BUS.capacity * rush) / 33);
 const personMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
 
 const HAPPY = ['Asante dere!', 'Safi sana, dere.', 'Smooth ride, thank you!', 'Poa sana!'];
@@ -36,6 +36,7 @@ export class Passengers {
   constructor(scene, world, hooks) {
     this.scene = scene; this.world = world; this.hooks = hooks;
     this.people = []; this.onboard = []; this.timer = 0;
+    this.rush = 1;   // more people about in rush hour
     this.spawnT = world.stages.map(() => rand(2, 8));
     world.stages.forEach((st, i) => { for (let k = 0, n = i === 0 ? 6 : 2 + Math.floor(rand(0, 5)); k < n; k++) this.spawn(i); });
   }
@@ -89,7 +90,7 @@ export class Passengers {
   update(dt, ctx) {
     this.spawnT.forEach((t, i) => {
       this.spawnT[i] = t - dt;
-      if (this.spawnT[i] <= 0) { this.spawnT[i] = rand(6, 15) * 33 / BUS.capacity; if (this.waitingAt(i) < maxWaiting() && i !== ctx.docked) this.spawn(i); }
+      if (this.spawnT[i] <= 0) { this.spawnT[i] = rand(6, 15) * 33 / BUS.capacity / this.rush; if (this.waitingAt(i) < maxWaiting(this.rush) && i !== ctx.docked) this.spawn(i); }
     });
 
     if (ctx.docked >= 0 && ctx.doorOpen) {

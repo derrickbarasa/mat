@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { rand, pick, canvasTex, noise, reseed } from './util.js';
+import { rand, pick, canvasTex, noise, reseed, lerp } from './util.js';
 
 export const LANE = 3.5;
 export const ROAD_HALF = 2 * LANE;          // two lanes each way
@@ -107,6 +107,20 @@ function buildingTex() {
     g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(12, 14, 40, 6);
     g.fillStyle = '#8a8a8a'; g.fillRect(10, 44, 44, 3);
   }, true);
+}
+
+// lit windows for the night: a 4 x 4 block of the window tile with some rooms on
+function windowsTex() {
+  const t = canvasTex(256, 256, (g) => {
+    g.fillStyle = '#000000'; g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      if (Math.random() > 0.45) continue;   // not the seeded rand, so the city layout stays the same
+      g.fillStyle = ['#ffd58a', '#ffe9b8', '#cfe3ff', '#ffc070'][Math.floor(Math.random() * 4)];
+      g.fillRect(i * 64 + 12, j * 64 + 14, 40, 30);
+    }
+  }, true);
+  t.repeat.set(0.25, 0.25);
+  return t;
 }
 
 function signTex(text, bg, fg) {
@@ -348,6 +362,47 @@ export function buildWorld(scene, phys) {
   });
   for (const [x, z] of EXTRA_BUMPS) addBump(loop.nearest(x, z).u);
 
+  // street lamps on alternate sides, with a pool of light under each that shows at night
+  const lampSpots = [];
+  for (let k = 0, u = 8; u < loop.len - 8; k++, u += 30) {
+    if (W.junctions.some(j => Math.abs(loop.diff(u, j.u)) < 14) || W.stages.some(st => Math.abs(loop.diff(u, st.u)) < 12)) continue;
+    lampSpots.push([u, k % 2 ? 1 : -1]);
+  }
+  const lampHead = new THREE.MeshStandardMaterial({ color: '#fff6dd', emissive: '#ffd28a', emissiveIntensity: 0 });
+  const lampPoleGeo = new THREE.CylinderGeometry(0.08, 0.11, 7.6, 6).translate(0, 3.8, 0);
+  const armGeo = new THREE.BoxGeometry(0.08, 0.08, 1.7).translate(0, 7.5, 0.8);
+  const headGeo = new THREE.BoxGeometry(0.34, 0.12, 0.6).translate(0, 7.42, 1.55);
+  const poolTex = canvasTex(64, 64, (g) => {
+    const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  });
+  const poolMat = new THREE.MeshBasicMaterial({ map: poolTex, color: '#ffcf8a', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const lampParts = [[lampPoleGeo, poleMat], [armGeo, poleMat], [headGeo, lampHead], [new THREE.PlaneGeometry(13, 13).rotateX(-Math.PI / 2), poolMat]]
+    .map(([g, m]) => new THREE.InstancedMesh(g, m, lampSpots.length));
+  const tmpL = new THREE.Object3D();
+  lampSpots.forEach(([u, side], i) => {
+    const s = loop.sample(u), off = side * (ROAD_HALF + 0.7);
+    tmpL.position.set(s.x + s.lx * off, 0, s.z + s.lz * off);
+    tmpL.rotation.set(0, Math.atan2(-s.lx * side, -s.lz * side), 0);   // arm reaches over the road
+    tmpL.updateMatrix();
+    for (const part of lampParts.slice(0, 3)) part.setMatrixAt(i, tmpL.matrix);
+    const po = side * (ROAD_HALF - 1.6);
+    tmpL.position.set(s.x + s.lx * po, 0.16, s.z + s.lz * po); tmpL.rotation.set(0, 0, 0); tmpL.updateMatrix();
+    lampParts[3].setMatrixAt(i, tmpL.matrix);
+  });
+  lampParts.forEach((m, k) => { m.castShadow = k < 3; m.frustumCulled = false; scene.add(m); });
+  lampParts[3].renderOrder = 1;
+
+  // night: lit windows, lamps and their pools of light; rain: a dark, shiny road
+  W.setAtmos = (night, wet) => {
+    for (const m of W.windowMats) m.emissiveIntensity = night * 0.8;
+    lampHead.emissiveIntensity = night * 3;
+    poolMat.opacity = night * 0.5;
+    lampParts[3].visible = night > 0.02;
+    for (const m of [mainMat, crossMat]) { m.roughness = lerp(0.92, 0.3, wet); m.color.setScalar(1 - 0.4 * wet); }
+    paveMat.color.setScalar(1 - 0.3 * wet);
+  };
+
   // speed limits: 50 in town, 80 out on Thika Road
   W.limit = loop.p.map(p => (p.x < 330 ? 50 : 80));
   W.limitAt = (u) => W.limit[Math.floor(loop.wrap(u) / loop.step) % loop.n];
@@ -417,8 +472,10 @@ function addLandmarks(scene, phys, W) {
 function addBuildings(scene, phys, W) {
   const loop = W.loop, tex = buildingTex();
   const tints = ['#e2d9c6', '#c9ab8b', '#9fb6c9', '#e6d6a8', '#b8c1c9', '#d5a17e', '#f0ebe0', '#a8c3a0', '#c7b0d0'];
-  const walls = tints.map(c => new THREE.MeshStandardMaterial({ map: tex, color: c, roughness: 0.85 }));
-  const glass = new THREE.MeshStandardMaterial({ map: tex, color: '#7fa6c9', roughness: 0.25, metalness: 0.5 });
+  const lit = windowsTex(), night = { emissiveMap: lit, emissive: '#ffffff', emissiveIntensity: 0 };
+  const walls = tints.map(c => new THREE.MeshStandardMaterial({ map: tex, color: c, roughness: 0.85, ...night }));
+  const glass = new THREE.MeshStandardMaterial({ map: tex, color: '#7fa6c9', roughness: 0.25, metalness: 0.5, ...night });
+  W.windowMats = [...walls, glass];
   const signs = SHOPS.map((s, i) => new THREE.MeshStandardMaterial({ map: signTex(s, ['#c62828', '#1565c0', '#2e7d32', '#f9a825', '#6a1b9a'][i % 5], '#ffffff') }));
   // everything is merged into one mesh per material: hundreds of buildings, a handful of draw calls
   const batches = new Map();

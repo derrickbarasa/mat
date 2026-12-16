@@ -10,7 +10,8 @@ import { Passengers } from './passengers.js';
 import { GameAudio } from './audio.js';
 import { Controls } from './controls.js';
 import { Hud } from './hud.js';
-import { Shift, SHIFT, clockText } from './shift.js';
+import { Shift, SHIFT, SHIFTS, clockText } from './shift.js';
+import { Atmosphere, rainPlan, rainAt } from './sky.js';
 import { UPGRADES, stockGarage, effects } from './garage.js';
 import { clamp, damp, wrapAngle, ksh } from './util.js';
 
@@ -29,28 +30,9 @@ renderer.setPixelRatio(pixelRatio);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#bcd6e8');
-scene.fog = new THREE.Fog('#d3e2ea', 260, 1150);
 const camera = new THREE.PerspectiveCamera(62, 1, 0.15, 2500);
-
-const skyGeo = new THREE.SphereGeometry(1800, 32, 16), skyCol = [], horizon = new THREE.Color('#d3e2ea'), zenith = new THREE.Color('#3f86d0');
-for (let i = 0; i < skyGeo.attributes.position.count; i++) {
-  const c = horizon.clone().lerp(zenith, Math.pow(Math.max(0, skyGeo.attributes.position.getY(i) / 1800), 0.55));
-  skyCol.push(c.r, c.g, c.b);
-}
-skyGeo.setAttribute('color', new THREE.Float32BufferAttribute(skyCol, 3));
-const sky = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
-scene.add(sky);
-scene.add(new THREE.HemisphereLight('#dceeff', '#6b5a3a', 1.15));
-const sun = new THREE.DirectionalLight('#fff1d6', 2.7);
-const SUN_DIR = new THREE.Vector3(-0.45, 0.8, 0.35).normalize();
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 10, far: 450 });
-sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
-scene.add(sun, sun.target);
+const atmos = new Atmosphere(scene, renderer);   // sky, sun, fog, rain
 
 // ---------- physics and game objects ----------
 const phys = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.82, 0) });
@@ -66,18 +48,19 @@ const input = new Controls();
 const hud = new Hud(world);
 const traffic = new Traffic(scene, phys, world, { honk: d => audio.beep(d) });
 const pax = new Passengers(scene, world, {
-  pay(amount, msg, comfort) {
+  pay(fare, msg, comfort) {
+    const amount = Math.round((fare * (1 + 0.3 * G.wet)) / 10) * 10;   // fares go up when it rains
     const tip = comfort > 55 ? Math.round((amount * fx.tip) / 10) * 10 : 0;
     G.cash += amount + tip; G.earned += amount + tip; shift.fares += amount + tip;
-    hud.say(`+${ksh(amount)}${tip ? ` and ${ksh(tip)} tip` : ''}  “${msg}”`, comfort > 55 ? 'good' : 'warn');
+    hud.say(`+${ksh(amount)}${amount > fare ? ' rain fare' : ''}${tip ? ` and ${ksh(tip)} tip` : ''}  “${msg}”`, comfort > 55 ? 'good' : 'warn');
     audio.ching(); store();
   },
   boarded(dest) { hud.say(`Passenger to ${dest} boarded`, 'dim'); },
 });
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch { return {}; } })();
-function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cash: G.cash, day: shift.day, garage, livery: look.liveryKey === 'custom' ? 'nganya' : look.liveryKey, auto: bus.auto })); } catch { /* private mode */ } }
-const shift = new Shift(world.loop, Number.isFinite(saved.day) ? saved.day : 1);
+function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cash: G.cash, day: shift.day, shift: shift.kind, garage, livery: look.liveryKey === 'custom' ? 'nganya' : look.liveryKey, auto: bus.auto })); } catch { /* private mode */ } }
+const shift = new Shift(world.loop, Number.isFinite(saved.day) ? saved.day : 1, saved.shift);
 const garage = { ...stockGarage(), ...saved.garage };
 let fx;
 function applyGarage() {
@@ -100,7 +83,27 @@ const G = {
   near: null, overT: 0, fineCD: 0, harshCD: 0, hitCD: 0, prevSpeed: 0, accF: 0, flipT: 0, impacts: [],
   lookYaw: 0, lookPitch: 0, dragging: false, chaseDist: 14, chaseYaw: world.spawn.yaw,
   trans: 1, from: null, orbitOff: new THREE.Vector3(12, 6, 14), docked: -1, next: world.stages[1],
+  rainPlan: null, wet: 0, rush: 0, darkT: 0, was: {},
 };
+const planDay = () => { G.rainPlan = rainPlan(shift.day, shift.start, shift.due); };
+planDay();
+
+// rush hour, 17:00 to 19:00, with twenty minutes either side to build up and ease off
+const rushAt = m => clamp((m - 16 * 60 - 40) / 20, 0, 1) * clamp((19 * 60 + 20 - m) / 20, 0, 1);
+
+// light, weather and crowds follow the clock, in menus too so the showroom matches the shift
+function updateConditions(dt) {
+  G.wet = rainAt(G.rainPlan, shift.clock);
+  G.rush = rushAt(shift.clock);
+  const f = bus.forward(), p = bus.body.position;
+  atmos.update(dt, shift.clock, G.wet, camera.position, pose.pos, { x: p.x, z: p.z, fx: f.x, fz: f.z, front: BUS.front, rear: BUS.rear });
+  world.setAtmos(atmos.night, G.wet);
+  traffic.setNight(atmos.night);
+  traffic.speedMul = 1 - 0.3 * G.rush;
+  pax.rush = 1 + 0.7 * G.rush;
+  bus.setGrip(1 - 0.3 * G.wet);
+  audio.rain(G.mode === 'drive' ? G.wet : 0);
+}
 
 bus.onCollide((e) => {
   if (e.body === world.groundBody || e.body.isBump) return;
@@ -202,7 +205,17 @@ function drive(dt) {
   if (shift.update(dt, G.near.u, bus.gas, bus.rpm, fx.fuel * BUS.fuel)) {
     hud.say(shift.lastLoop ? `Loop ${shift.loopsDone} done at ${clockText(shift.clock)}. Sign off at ${world.stages[0].name}` : `Loop ${shift.loopsDone} of ${SHIFT.loops} done at ${clockText(shift.clock)}`, 'good');
   }
-  if (shift.late && !wasLate) hud.say(`It's ${clockText(SHIFT.due)}. You're late, so no on-time bonus today`, 'bad');
+  if (shift.late && !wasLate) hud.say(`It's ${clockText(shift.due)}. You're late, so no on-time bonus today`, 'bad');
+
+  // weather, rush hour and dark: say when they change, and fine driving in the dark without headlights
+  const now = { wet: G.wet > 0.15, rush: G.rush > 0.5, dark: atmos.night > 0.6 || G.wet > 0.5 };
+  if (now.wet && !G.was.wet) hud.say('Mvua! Rain: the road is slippery, and fares go up by 30%', 'warn');
+  if (!now.wet && G.was.wet) hud.say('The rain has stopped', 'dim');
+  if (now.rush && !G.was.rush) hud.say('Rush hour: bigger crowds at the stages, slower traffic', 'warn');
+  if (now.dark && !G.was.dark) hud.say(atmos.night > 0.6 ? "It's dark. Headlights on (L)" : 'Heavy rain. Headlights on (L)', 'warn');
+  G.was = now;
+  G.darkT = now.dark && !G.lights && Math.abs(bus.speed) > 2 ? G.darkT + dt : Math.min(G.darkT, 0);   // only while driving
+  if (G.darkT > 15) { fine(500, 'driving without headlights'); G.darkT = -25; }
 
   // speed cameras
   G.fineCD -= dt;
@@ -287,12 +300,14 @@ function drive(dt) {
     hint = off ? `${off} getting off…` : wait && pax.count < BUS.capacity ? `Boarding… ${wait} waiting` : 'All aboard. Close the doors (F) and go';
   } else if (G.door > 0.05 && G.doorTarget === 1) hint = 'Close the doors (F) to drive';
   else if (inZone >= 0) hint = 'Stop inside the box';
+  else if (G.darkT > 3) hint = 'Headlights on (L) before the kanjo sees you';
   else if (bus.gear === -1 && bus.auto) hint = 'Reverse. Tap W from a stop to drive forward';
   else if (G.nextDist < 120 && G.nextDist > 15) hint = `${G.next.name} stage ahead. Slow down`;
 
   hud.update(dt, {
     cash: G.cash, pax: pax.count,
-    shift: { clock: clockText(shift.clock), due: clockText(SHIFT.due), late: shift.late, loop: Math.min(shift.loopsDone + 1, SHIFT.loops), loops: SHIFT.loops, fares: shift.fares, target: shift.target, fuel: shift.fuelCost }, capacity: BUS.capacity, comfort: pax.comfort(),
+    cond: [G.rush > 0.5 && 'Rush hour', G.wet > 0.15 && 'Rain', atmos.night > 0.6 && 'Night'].filter(Boolean).join(', ') || 'Clear',
+    shift: { clock: clockText(shift.clock), due: clockText(shift.due), late: shift.late, loop: Math.min(shift.loopsDone + 1, SHIFT.loops), loops: SHIFT.loops, fares: shift.fares, target: shift.target, fuel: shift.fuelCost }, capacity: BUS.capacity, comfort: pax.comfort(),
     next: { i: G.next.i, name: G.next.name, dist: G.nextDist, off: pax.alightingAt(G.next.i), waiting: pax.waitingAt(G.next.i) },
     kmh, gear: bus.gear, auto: bus.auto, rpm: bus.rpm, indL: G.ind === -1 || G.ind === 2, indR: G.ind === 1 || G.ind === 2, blinkOn: G.blinkOn,
     door: G.door, handbrake: s.handbrake, lights: G.lights, limit, over: Math.abs(kmh) > limit + 3, hint,
@@ -374,13 +389,17 @@ canvas.addEventListener('wheel', (e) => { if (G.cam === 0) G.chaseDist = clamp(G
 // ---------- menus ----------
 const $ = id => document.getElementById(id);
 const menu = $('menu');
-const timetable = () => `Drive ${SHIFT.loops} loops and sign off at Kencom by ${clockText(SHIFT.due)}. The owner's target is ${ksh(shift.target)}, and you pay for your fuel.`;
+const timetable = () => `${SHIFTS[shift.kind].name} shift from ${clockText(shift.start)}: drive ${SHIFT.loops} loops and sign off at Kencom by ${clockText(shift.due)}. The owner's target is ${ksh(shift.target)}, and you pay for your fuel.`;
+const forecast = () => !G.rainPlan ? 'Forecast: dry.'
+  : G.rainPlan.from <= shift.start ? 'Forecast: raining when you set off.' : `Forecast: rain from about ${clockText(Math.round(G.rainPlan.from / 10) * 10)}.`;
 function openMenu(kind) {
   G.mode = kind === 'pause' ? 'pause' : 'title';
   $('btnGo').textContent = kind === 'pause' ? 'Resume' : `Start day ${shift.day}`;
   $('menuSub').textContent = kind === 'pause'
     ? `Paused at ${clockText(shift.clock)}, loop ${Math.min(shift.loopsDone + 1, SHIFT.loops)} of ${SHIFT.loops}. Fares so far ${ksh(shift.fares)}. Wallet ${ksh(G.cash)}.`
-    : `Route 45, Kencom ⇄ Githurai. ${timetable()} Keep passengers comfortable and stay on the right side of the kanjo. Wallet ${ksh(G.cash)}.`;
+    : `Route 45, Kencom ⇄ Githurai. ${timetable()} ${forecast()} Wallet ${ksh(G.cash)}.`;
+  $('shiftPick').hidden = kind === 'pause';
+  $('optShift').value = shift.kind;
   buildUpgrades();
   menu.hidden = false; $('hud').hidden = true; $('touch').hidden = true;
   audio.horn(false);
@@ -404,18 +423,22 @@ function endShift() {
   $('sumTitle').textContent = `Day ${shift.day} done`;
   $('sumSub').textContent = r.onTime
     ? `Signed off at ${clockText(shift.finishedAt)}, on time.`
-    : `Signed off at ${clockText(shift.finishedAt)}, ${Math.round(shift.finishedAt - SHIFT.due)} minutes late. No bonus.`;
+    : `Signed off at ${clockText(shift.finishedAt)}, ${Math.round(shift.finishedAt - shift.due)} minutes late. No bonus.`;
   const rows = r.lines.map(([k, v]) => `<tr><td>${k}</td><td class="${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${v < 0 ? '−' : v > 0 ? '+' : ''}${ksh(Math.abs(v))}</td></tr>`);
   rows.push(`<tr class="total"><td>Take-home</td><td class="${r.takeHome < 0 ? 'neg' : 'pos'}">${r.takeHome < 0 ? '−' : ''}${ksh(Math.abs(r.takeHome))}</td></tr>`);
   $('sumTable').innerHTML = rows.join('');
   $('sumWallet').textContent = `Wallet ${ksh(G.cash)}` + (shift.fares < r.target ? `. Fares fell short of the owner's target, so the difference came out of your pocket.` : '.');
   shift.reset(shift.day + 1);
+  planDay();
   store();
   $('summary').hidden = false; $('hud').hidden = true; $('touch').hidden = true;
   audio.horn(false);
   if (audio.ctx) audio.engine(IDLE, 0);
 }
 $('btnNext').addEventListener('click', () => { $('summary').hidden = true; openMenu('title'); });
+$('optShift').addEventListener('change', (e) => {   // only offered before the day starts
+  shift.kind = e.target.value; shift.reset(shift.day); planDay(); store(); openMenu('title');
+});
 
 // ---------- garage upgrades ----------
 const up = $('upgrades');
@@ -523,9 +546,7 @@ function frame(now) {
   });
   traffic.render(alpha, camera.position.x, camera.position.z);
   updateCamera(dt, pose);
-  sky.position.copy(camera.position);
-  sun.position.copy(pose.pos).addScaledVector(SUN_DIR, 220);
-  sun.target.position.copy(pose.pos);
+  updateConditions(G.mode === 'pause' ? 0 : dt);
   renderer.render(scene, camera);
 }
 
@@ -534,7 +555,7 @@ document.body.classList.add('ready');
 window.__simReady = true;
 // handy from the console; tick() runs the game without waiting for frames
 window.__sim = {
-  G, shift, garage, bus, world, pax, traffic, look, input, camera, renderer, scene,
+  G, shift, garage, atmos, bus, world, pax, traffic, look, input, camera, renderer, scene,
   tick(seconds, controls = {}) {
     const c = { ...NO_INPUT, ...controls };
     for (let t = 0; t < seconds; t += FIX) { fixedStep(c); world.update(FIX, G.time); G.time += FIX; drive(FIX); }

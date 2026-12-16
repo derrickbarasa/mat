@@ -22,22 +22,27 @@ const mat = (c, extra = {}) => { const k = c + JSON.stringify(extra); return mat
 
 function part(parent, geo, m, x, y, z) { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; parent.add(o); return o; }
 
-// Bake a group of coloured parts into one vertex-coloured mesh: one draw call per vehicle
+// Bake a group of coloured parts into one vertex-coloured mesh with two materials: the body, and
+// the lamps, which are unlit so they can glow at night. Two draw calls per vehicle.
 const flatMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.1 });
+const lampMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+lampMat.color.setScalar(0.7);
 function flatten(group) {
   group.updateMatrixWorld(true);
-  const geos = [];
+  const body = [], lamps = [];
   group.traverse(o => {
     if (!o.isMesh) return;
     const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
-    const c = o.material.color.clone();
-    if (o.material.emissiveIntensity) c.lerp(o.material.emissive, 0.7);
+    const c = o.material.color.clone(), lamp = o.material.emissive.getHex() !== 0;   // only lamps glow
+    if (lamp) c.lerp(o.material.emissive, 0.7);
     const arr = new Float32Array(g.attributes.position.count * 3);
     for (let i = 0; i < arr.length; i += 3) c.toArray(arr, i);
     g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-    geos.push(g);
+    (lamp ? lamps : body).push(g);
   });
-  const m = new THREE.Mesh(mergeGeometries(geos), flatMat);
+  const parts = [mergeGeometries(body)];
+  if (lamps.length) parts.push(mergeGeometries(lamps));
+  const m = new THREE.Mesh(mergeGeometries(parts, true), [flatMat, lampMat]);
   m.castShadow = true;
   return m;
 }
@@ -86,6 +91,7 @@ function buildCar(type) {
 export class Traffic {
   constructor(scene, phys, world, hooks) {
     this.world = world; this.hooks = hooks; this.cars = [];
+    this.speedMul = 1;   // below 1 in rush hour
     const loop = world.loop;
     const add = (path, dir, off, u, type) => {
       const t = TYPES[type], mesh = makeCar(type);
@@ -122,6 +128,8 @@ export class Traffic {
     c.yaw = Math.atan2(-s.tx * c.dir, -s.tz * c.dir);   // models face -Z
   }
 
+  setNight(k) { lampMat.color.setScalar(0.7 + 1.1 * k); }
+
   // move cars out of the space a bus has just appeared in, e.g. a coach bought while parked in traffic
   clearArea(bus) {
     for (const c of this.cars) {
@@ -153,7 +161,7 @@ export class Traffic {
         continue;
       }
       const limit = path.closed ? this.world.limitAt(c.u) / 3.6 : 40 / 3.6;
-      const vMax = limit * c.vMax;
+      const vMax = limit * c.vMax * this.speedMul;
       let gap = 200, byBus = false;
       for (const o of this.cars) {
         if (o === c || o.wait || o.path !== path || o.dir !== c.dir || Math.abs(o.off - c.off) > 1.8) continue;

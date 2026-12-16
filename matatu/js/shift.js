@@ -1,8 +1,12 @@
 // The shift: a timetable of loops to finish by a set time, the owner's daily target, and fuel.
 // Fares, fines and crash costs hit the wallet as they happen; fuel and the target are settled at the end.
 
+// game clock times are minutes after midnight
+export const SHIFTS = {
+  afternoon: { name: 'Afternoon', start: 14 * 60, due: 18 * 60 },
+  evening: { name: 'Evening', start: 16 * 60 + 30, due: 20 * 60 + 30 },   // through rush hour and into the dark
+};
 export const SHIFT = {
-  start: 14 * 60, due: 18 * 60,   // game clock, minutes after midnight
   minPerSec: 0.14,                // game minutes per real second: 4 game hours ≈ 29 real minutes
   loops: 2, bonus: 500, fuelPrice: 180,   // the owner's target comes with the bus
 };
@@ -10,13 +14,16 @@ export const SHIFT = {
 export const clockText = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
 
 export class Shift {
-  constructor(loop, day = 1) { this.loop = loop; this.target = 0; this.reset(day); }
+  constructor(loop, day = 1, kind = 'afternoon') { this.loop = loop; this.target = 0; this.kind = SHIFTS[kind] ? kind : 'afternoon'; this.reset(day); }
+
+  get start() { return SHIFTS[this.kind].start; }
+  get due() { return SHIFTS[this.kind].due; }
 
   reset(day) {
-    Object.assign(this, { day, clock: SHIFT.start, prog: 0, lastU: null, loopsDone: 0, finishedAt: 0, fares: 0, fines: 0, damage: 0, litres: 0 });
+    Object.assign(this, { day, clock: this.start, prog: 0, lastU: null, loopsDone: 0, finishedAt: 0, fares: 0, fines: 0, damage: 0, litres: 0 });
   }
 
-  get late() { return this.clock > SHIFT.due; }
+  get late() { return this.clock > this.due; }
   get lastLoop() { return this.loopsDone >= SHIFT.loops; }   // all loops driven; sign off at Kencom
   get fuelCost() { return Math.round(this.litres * SHIFT.fuelPrice / 10) * 10; }
 
@@ -34,7 +41,7 @@ export class Shift {
   }
 
   settle() {
-    const onTime = this.finishedAt <= SHIFT.due;
+    const onTime = this.finishedAt <= this.due;
     const lines = [
       ['Fares', this.fares],
       ['Kanjo fines', -this.fines],

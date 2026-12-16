@@ -34,6 +34,7 @@
       <div class="line"><span>Passengers</span><b id="pax">0/33</b></div>
       <div class="line"><span>Comfort</span><div class="bar"><i id="comfort"></i></div></div>
       <div class="line"><span>Clock</span><b id="clock">14:00</b></div>
+      <div class="line"><span>Now</span><b id="cond">Clear</b></div>
       <div class="line"><span>Loop</span><b id="loop">1/2</b></div>
       <div class="line"><span>Target</span><div class="bar"><i id="target"></i></div></div>
       <div class="line"><span>Fuel</span><b id="fuel">KSh 0</b></div>
@@ -76,11 +77,13 @@
     <div class="card">
       <h1>Matatu <span>Simulator</span></h1>
       <p id="menuSub" class="sub"></p>
-      <div class="row"><button class="btn big" id="btnGo">Start shift</button></div>
+      <div class="row"><button class="btn big" id="btnGo">Start shift</button>
+        <label class="opt" id="shiftPick">Shift <select id="optShift"><option value="afternoon">Afternoon, 14:00 to 18:00</option><option value="evening">Evening, 16:30 to 20:30: rush hour, then dark</option></select></label></div>
       <div class="cols">
         <section>
           <h2>How it works</h2>
-          <p>Each shift runs from 14:00. Drive two loops of the route and sign off at Kencom by 18:00 for an on-time bonus. At the end you pay the owner's daily target and your fuel, and keep the rest.</p>
+          <p>Pick an afternoon shift (14:00 to 18:00) or an evening one (16:30 to 20:30). Drive two loops of the route and sign off at Kencom on time for a bonus. At the end you pay the owner's daily target and your fuel, and keep the rest.</p>
+          <p>Rush hour (17:00 to 19:00) brings bigger crowds and slower traffic. After dark, or in heavy rain, drive with headlights on or the kanjo fine you. Rain makes the road slippery, but fares go up.</p>
           <p>Stop inside the glowing box at each stage, open the doors with <kbd>F</kbd>, let people off and on, then close the doors and go.</p>
           <p>Passengers pay when they get off. Braking hard, fast corners, bumps taken fast and crashes all cut what they pay. Kanjo fine you for speeding and red lights.</p>
           <h2>Garage</h2>

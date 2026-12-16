@@ -38,6 +38,7 @@ function torque(rpm) {
 export class BusPhysics {
   constructor(phys, spawn) {
     this.phys = phys; this.listeners = [];
+    this.grip = 1;   // below 1 on a wet road
     this.build();
     this.torqueMul = 1; this.brakeMul = 1;   // garage upgrades
     this.gear = 1; this.auto = true; this.rpm = IDLE; this.steer = 0;
@@ -66,7 +67,10 @@ export class BusPhysics {
     }
     v.addToWorld(this.phys);
     this.vehicle = v;
+    this.setGrip(this.grip);
   }
+
+  setGrip(k) { this.grip = k; for (const w of this.vehicle.wheelInfos) w.frictionSlip = 1.7 * k; }
 
   onCollide(fn) { this.listeners.push(fn); this.body.addEventListener('collide', fn); }
 
